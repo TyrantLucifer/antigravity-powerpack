@@ -12,6 +12,10 @@ ALL_PLUGINS=(
   "agent-kanban"
   "change-radar"
   "skills-mcp-manager"
+  "command-api-lab"
+  "model-arena"
+  "prompt-deck"
+  "agent-pet"
 )
 
 SELECTED=()

@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Model Arena</title>
+<style>
+  :root {
+    --bg: var(--color-background-primary, #0b1120);
+    --surface: var(--color-background-secondary, #131c31);
+    --surface-2: var(--color-background-tertiary, #1e293b);
+    --text: var(--color-text-primary, #f1f5f9);
+    --muted: var(--color-text-secondary, #94a3b8);
+    --dim: var(--color-text-tertiary, #64748b);
+    --border: var(--color-border-primary, rgba(148, 163, 184, 0.2));
+    --border-soft: var(--color-border-secondary, rgba(148, 163, 184, 0.11));
+    --accent: #f43f5e;
+    --font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 13px; line-height: 1.5; }
+  .wrap { padding: 12px 14px 24px; max-width: 1320px; margin: 0 auto; display: flex; flex-direction: column; gap: 11px; }
+
+  .topbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .seg { display: inline-flex; background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 2px; gap: 2px; }
+  .seg button { background: transparent; color: var(--muted); border: none; border-radius: 7px; padding: 5px 11px; font-size: 12px; font-weight: 500; cursor: pointer; }
+  .seg button.active { background: var(--surface-2); color: var(--text); font-weight: 600; }
+
+  .btn {
+    background: var(--surface); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 5px 11px; font-size: 12px; font-weight: 500; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px; transition: border-color .14s;
+  }
+  .btn:hover { border-color: var(--accent); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn-sm { padding: 3px 8px; font-size: 11px; border-radius: 6px; }
+  .btn-primary { background: linear-gradient(135deg, #f43f5e, #fb7185); color: #fff; border: none; font-weight: 700; }
+  .btn-gold { background: linear-gradient(135deg, #f59e0b, #fbbf24); color: #271503; border: none; font-weight: 700; }
+  .btn-sky { background: rgba(14, 165, 233, .18); color: #38bdf8; border-color: rgba(14, 165, 233, .4); }
+
+  .toast { padding: 7px 12px; border-radius: 8px; background: rgba(244, 63, 94, .14); border: 1px solid rgba(244, 63, 94, .4); color: #fda4af; font-size: 12px; }
+
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+
+  .model-pills { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .mpill {
+    background: var(--bg); color: var(--muted); border: 1px solid var(--border);
+    border-radius: 999px; padding: 4px 11px; font-family: var(--mono); font-size: 11.5px; cursor: pointer;
+    transition: all .14s;
+  }
+  .mpill.selected { background: rgba(244, 63, 94, .18); color: var(--text); border-color: #f43f5e; font-weight: 600; }
+
+  textarea.prompt-box {
+    width: 100%; min-height: 76px; background: var(--bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 9px; padding: 9px 11px;
+    font-family: var(--font); font-size: 13px; resize: vertical; outline: none;
+  }
+  textarea.prompt-box:focus { border-color: var(--accent); }
+
+  /* Side-by-side contender grid */
+  .arena-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; align-items: stretch; }
+  .contender {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px; display: flex; flex-direction: column; gap: 8px; position: relative;
+  }
+  .contender.winner { border-color: #fbbf24; box-shadow: 0 0 0 1px rgba(251, 191, 36, .45); }
+  .c-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .slot-badge { font-family: var(--mono); font-size: 12px; font-weight: 800; padding: 2px 8px; border-radius: 6px; background: var(--surface-2); }
+  .run-dot { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; }
+  .run-dot.running { color: #38bdf8; }
+  .run-dot.idle { color: #34d399; }
+  .run-dot.err { color: #fb7185; }
+
+  .award { font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: rgba(251, 191, 36, .18); color: #fbbf24; }
+  .metrics-strip {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px;
+    background: var(--bg); border: 1px solid var(--border-soft); border-radius: 8px; padding: 6px 8px;
+    font-family: var(--mono); font-size: 11px;
+  }
+  .m-cell span { display: block; font-size: 9.5px; color: var(--dim); }
+  .reply-pane {
+    flex: 1; background: var(--bg); border: 1px solid var(--border-soft); border-radius: 9px;
+    padding: 10px 11px; font-size: 12.5px; white-space: pre-wrap; word-break: break-word;
+    max-height: 420px; overflow-y: auto; min-height: 120px;
+  }
+  .c-foot { display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+
+  .lb-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; background: var(--bg); border: 1px solid var(--border-soft); border-radius: 8px; }
+  .lb-bar { flex: 1; height: 7px; border-radius: 4px; background: var(--surface-2); overflow: hidden; max-width: 240px; }
+  .lb-fill { height: 100%; background: linear-gradient(90deg, #f43f5e, #fbbf24); }
+  .empty { text-align: center; padding: 24px 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+  <div class="wrap" id="root"><div class="empty">正在进入 Model Arena…</div></div>
+  <script>/*__APP_BUNDLE__*/</script>
+</body>
+</html>

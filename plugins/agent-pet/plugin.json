@@ -1,0 +1,15 @@
+{
+  "name": "agent-pet",
+  "displayName": "Agent Pet",
+  "version": "1.0.0",
+  "description": "A cozy pixel-art cyber pet companion in the Antigravity side pane powered by your real coding telemetry: evolves with your tokens, streak & cache hit rate, animates live when Agents work, and includes a Pomodoro timer.",
+  "logo": "assets/logo.svg",
+  "author": { "name": "TyrantLucifer", "url": "https://github.com/TyrantLucifer" },
+  "homepage": "https://github.com/TyrantLucifer/antigravity-powerpack#readme",
+  "repository": { "type": "git", "url": "https://github.com/TyrantLucifer/antigravity-powerpack.git" },
+  "suggestedPrompts": [
+    "打开 Agent Pet 看看我的像素宠物今天进化到几级了",
+    "在侧栏养一只 Agent Pet 陪我写代码并开启番茄钟",
+    "看看我的 Agent Pet 解锁了哪些极客成就徽章"
+  ]
+}

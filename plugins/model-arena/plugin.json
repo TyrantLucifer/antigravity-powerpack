@@ -1,0 +1,15 @@
+{
+  "name": "model-arena",
+  "displayName": "Model Arena",
+  "version": "1.0.0",
+  "description": "Side-by-side multi-model PK arena: dispatch one prompt concurrently to multiple models, compare quality, latency, tok/s speed and cost, vote in blind mode, and adopt the winning answer.",
+  "logo": "assets/logo.svg",
+  "author": { "name": "TyrantLucifer", "url": "https://github.com/TyrantLucifer" },
+  "homepage": "https://github.com/TyrantLucifer/antigravity-powerpack#readme",
+  "repository": { "type": "git", "url": "https://github.com/TyrantLucifer/antigravity-powerpack.git" },
+  "suggestedPrompts": [
+    "打开 Model Arena 让多个模型同题并发 PK 一个架构方案",
+    "开启 Model Arena 盲测模式对比不同模型的回复质量与输出速度",
+    "查看 Model Arena 里我投票沉淀下来的各模型胜率排行榜"
+  ]
+}

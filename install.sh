@@ -17,6 +17,10 @@ ALL_PLUGINS=(
   "agent-kanban"
   "change-radar"
   "skills-mcp-manager"
+  "command-api-lab"
+  "model-arena"
+  "prompt-deck"
+  "agent-pet"
 )
 
 usage() {
@@ -27,7 +31,7 @@ Usage:
   ./install.sh [options] [plugin ...]
 
 Options:
-  --all              Install/update all 6 plugins (default when no plugin names given)
+  --all              Install/update all 10 plugins (default when no plugin names given)
   --list             List available plugins
   --dir <path>       Target plugins directory (default: ~/.gemini/config/plugins)
   --ref <branch|tag> Git branch or tag when installing remotely (default: main)
@@ -40,6 +44,10 @@ Available plugins:
   agent-kanban          Visual Kanban board with background agent dispatch
   change-radar          Git diff heatmap, module impact graph & review panel
   skills-mcp-manager    Visual Skills, MCP, Plugins & Rules manager + importer
+  command-api-lab       HTTP API & CLI workbench with history harvester & diff
+  model-arena           Concurrent multi-model PK arena with blind voting
+  prompt-deck           Stream-Deck parameterized prompt launcher & miner
+  agent-pet             Pixel-art cyber coding companion & Pomodoro timer
 
 Examples:
   ./install.sh

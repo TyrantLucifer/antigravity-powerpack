@@ -2,9 +2,9 @@
 
 # ⚡ Antigravity Powerpack
 
-**A curated 6-in-1 productivity plugin suite for Google Antigravity.**
+**A curated 10-in-1 productivity plugin suite for Google Antigravity.**
 
-Real-time context window visibility, multi-granularity token & cost analytics, cross-session memory search, an AI Agent Kanban board, a Git Change Radar, and a unified Skills/MCP manager — all running 100% locally.
+Real-time context window visibility, multi-granularity token & cost analytics, cross-session memory search, an AI Agent Kanban board, a Git Change Radar, an HTTP/CLI Lab, a Multi-Model PK Arena, a Stream-Deck Prompt Launcher, a Skills/MCP manager, and a pixel-art cyber pet companion — all running 100% locally.
 
 [中文文档](./README.md) · [Changelog](./CHANGELOG.md) · [MIT License](./LICENSE)
 
@@ -27,6 +27,10 @@ All plugins are built natively on **Antigravity Plugins + MCP Apps (`SEP-1865`) 
 | **[Agent Kanban](./plugins/agent-kanban)** | Visual AI task orchestration | 4-column drag-and-drop board (`Backlog` / `Doing` / `Review` / `Done`), one-click background Agent dispatch, live session status/cost telemetry, and `kanban_upsert_card` tool |
 | **[Change Radar](./plugins/change-radar)** | AI diff panorama & code review | Auto-discovers local Git repos, 5 diff scopes, module churn heatmap, static import + AI co-change impact graph, risk flags, inline diff viewer, and targeted Agent code-review dispatch |
 | **[Skills & MCP Manager](./plugins/skills-mcp-manager)** | Customization & migration hub | Inspect all Antigravity Skills, MCP servers, Plugins, and Rules, toggle global items, and selectively import from Codex, Claude Code, and Cursor |
+| **[Command & API Lab](./plugins/command-api-lab)** | HTTP API & CLI workbench | Auto-harvest `curl` and shell commands from transcripts, run parameterized `{{var}}` templates asynchronously, diff responses, and hand off errors to the Agent |
+| **[Model Arena](./plugins/model-arena)** | Concurrent multi-model PK | Dispatch one prompt concurrently across 2–4 models, compare quality/latency/tok/s/cost side by side, vote in blind mode, track win rates, and adopt the winner |
+| **[Prompt Deck](./plugins/prompt-deck)** | Stream-Deck prompt launcher | Tactile parameterized prompt tiles with `{{var:default}}` & `{{var\|optA\|optB}}` forms, live preview, history prompt mining, and 1-click send / attach / background dispatch |
+| **[Agent Pet](./plugins/agent-pet)** | Pixel-art coding companion | Zero-hook HTML5 Canvas pixel pet (3 species × 4 evolution stages) powered by real tokens, streak & cache-hit buffs, live typing animation, achievements, and Pomodoro timer |
 
 ---
 

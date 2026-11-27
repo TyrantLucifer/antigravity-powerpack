@@ -1,0 +1,15 @@
+{
+  "name": "command-api-lab",
+  "displayName": "Command & API Lab",
+  "version": "1.0.0",
+  "description": "High-speed HTTP API & CLI command workbench with automatic history extraction from Antigravity transcripts, parameterized templates, response diffing, and one-click Agent error handoff.",
+  "logo": "assets/logo.svg",
+  "author": { "name": "TyrantLucifer", "url": "https://github.com/TyrantLucifer" },
+  "homepage": "https://github.com/TyrantLucifer/antigravity-powerpack#readme",
+  "repository": { "type": "git", "url": "https://github.com/TyrantLucifer/antigravity-powerpack.git" },
+  "suggestedPrompts": [
+    "打开 Command & API Lab 提取我最近会话里跑通的 curl 和诊断命令",
+    "在 Command & API Lab 里调试接口并对比两次返回的 JSON Diff",
+    "把刚才排查故障用过的命令保存到 Command & API Lab 方便后续复测"
+  ]
+}

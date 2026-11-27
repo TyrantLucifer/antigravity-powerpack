@@ -1,0 +1,15 @@
+{
+  "name": "prompt-deck",
+  "displayName": "Prompt Deck",
+  "version": "1.0.0",
+  "description": "Stream-Deck-style parameterized prompt launcher with typed variable forms, live preview, automatic high-value prompt mining from history, and one-click send or context injection.",
+  "logo": "assets/logo.svg",
+  "author": { "name": "TyrantLucifer", "url": "https://github.com/TyrantLucifer" },
+  "homepage": "https://github.com/TyrantLucifer/antigravity-powerpack#readme",
+  "repository": { "type": "git", "url": "https://github.com/TyrantLucifer/antigravity-powerpack.git" },
+  "suggestedPrompts": [
+    "打开 Prompt Deck 使用我的参数化工程提示词卡片",
+    "用 Prompt Deck 从我的历史会话里挖掘高频复用的高价值指令",
+    "把刚才的 Code Review 模板保存为 Prompt Deck 的快捷卡片"
+  ]
+}

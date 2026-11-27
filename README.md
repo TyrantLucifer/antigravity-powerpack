@@ -2,15 +2,15 @@
 
 # ⚡ Antigravity Powerpack
 
-**一套开箱即用的 Google Antigravity 高阶效率插件全家桶（6 合 1）**
+**一套开箱即用的 Google Antigravity 高阶效率插件全家桶（10 合 1）**
 
-让 Antigravity 拥有 **实时上下文透视、Token 成本与热力图统计、跨会话记忆考古、可视化 AI 任务看板、Git 改动雷达与 Review 面板、Skills/MCP 统一管理中心**。
+让 Antigravity 拥有 **实时上下文透视、Token 成本与热力图统计、跨会话记忆考古、可视化 AI 任务看板、Git 改动雷达、命令/接口实验台、多模型并发 PK 台、参数化提示词弹药库、Skills/MCP 管理中心与像素风 AI 伴侣宠物**。
 
 [English README](./README.en.md) · [Changelog](./CHANGELOG.md) · [MIT License](./LICENSE)
 
 [![CI](https://github.com/TyrantLucifer/antigravity-powerpack/actions/workflows/ci.yml/badge.svg)](https://github.com/TyrantLucifer/antigravity-powerpack/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](./LICENSE)
-[![Plugins](https://img.shields.io/badge/Plugins-6%20Included-38bdf8.svg)](#插件一览)
+[![Plugins](https://img.shields.io/badge/Plugins-10%20Included-38bdf8.svg)](#插件一览)
 
 </div>
 
@@ -28,6 +28,10 @@
 | **[Agent Kanban](./plugins/agent-kanban)** | 可视化 AI 任务派单看板 | `待办 / 进行中 / 待验收 / 已完成` 四列拖拽看板；卡片一键后台派发新 Agent 会话（`sendMessage` / `ConversationService`），实时回显关联会话运行状态、轮次与估算费用 |
 | **[Change Radar](./plugins/change-radar)** | AI 改动全景图 & Review 面板 | 自动发现本地 Git 仓库，支持 5 种 Diff 范围、模块改动热力图、静态依赖与 AI 协同改动影响图、风险标签、内联高亮 Diff、勾选文件一键发回 Agent 精准复核 |
 | **[Skills & MCP Manager](./plugins/skills-mcp-manager)** | 扩展资产管理 & 迁移中心 | 可视化查看全部 Antigravity Skills / MCP Servers / Plugins / Rules，一键开关全局项，并支持从 Codex、Claude Code、Cursor 选择性迁移导入 |
+| **[Command & API Lab](./plugins/command-api-lab)** | 命令/接口实验台 + 历史提取 | 自动从历史会话捞出跑通的 `curl` / CLI 命令，支持 `{{var}}` 变量模板、原生异步执行、两次返回行级 Diff 对比及一键挂载报错给 Agent 排查 |
+| **[Model Arena](./plugins/model-arena)** | 多模型同题并发 PK 台 | 同一 Prompt 并发拉起 2~4 个模型作答，实时对比回复、耗时/输出速度与费用；支持 **盲测模式投票**、个人胜率排行榜与一键采纳最佳方案 |
+| **[Prompt Deck](./plugins/prompt-deck)** | 参数化提示词弹药库 | Stream Deck 风格卡片网格，内置 8 套工程模板，支持 `{{var:默认值}}` 与 `{{var\|选项A\|选项B}}` 表单、历史高频指令挖掘及一键发送/挂载/后台执行 |
+| **[Agent Pet](./plugins/agent-pet)** | 像素风 AI 伴侣宠物（彩蛋） | 纯 Canvas 低功耗像素宠物（3 物种 × 4 进化阶段），零 Hook 读取真实 Token/缓存命中率/连签数据驱动升级、Agent 编码时联动敲键盘动画，内置番茄专注钟与成就墙 |
 
 ---
 
