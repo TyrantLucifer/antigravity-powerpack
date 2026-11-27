@@ -1,0 +1,21 @@
+{
+  "name": "context-monitor",
+  "displayName": "Context Monitor",
+  "version": "1.0.0",
+  "description": "Real-time session context window monitor and token breakdown dashboard in the Antigravity side pane.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开 Context Monitor 查看当前会话的上下文窗口占用",
+    "分析当前会话中最占用上下文 Token 的步骤和工具输出",
+    "对比最近几个会话的上下文占用和缓存命中率"
+  ],
+  "author": {
+    "name": "TyrantLucifer",
+    "url": "https://github.com/TyrantLucifer"
+  },
+  "homepage": "https://github.com/TyrantLucifer/antigravity-powerpack#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TyrantLucifer/antigravity-powerpack.git"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "skills-mcp-manager",
+  "displayName": "Skills & MCP Manager",
+  "version": "1.0.0",
+  "description": "Visual control panel to inspect all installed Antigravity Skills, MCP servers, Plugins, and Rules, toggle global items on/off, and selectively import from Codex, Claude Code, and Cursor.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开 Skills & MCP Manager 查看当前 Antigravity 已安装的所有 Skills 和 MCP",
+    "对比一下我 Codex / Claude 里有哪些 Skill 和 MCP 还没迁到 Antigravity",
+    "检查当前已连接的 MCP 服务器状态和提供的工具列表"
+  ],
+  "author": {
+    "name": "TyrantLucifer",
+    "url": "https://github.com/TyrantLucifer"
+  },
+  "homepage": "https://github.com/TyrantLucifer/antigravity-powerpack#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TyrantLucifer/antigravity-powerpack.git"
+  }
+}

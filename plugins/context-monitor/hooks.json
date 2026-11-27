@@ -1,0 +1,25 @@
+{
+  "context-monitor-tracker": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./bin/track_session.sh",
+        "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./bin/track_session.sh",
+        "timeout": 5
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "./bin/track_session.sh",
+        "timeout": 5
+      }
+    ]
+  }
+}

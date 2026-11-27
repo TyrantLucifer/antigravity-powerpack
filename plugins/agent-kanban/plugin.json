@@ -1,0 +1,21 @@
+{
+  "name": "agent-kanban",
+  "displayName": "Agent Kanban",
+  "version": "1.0.0",
+  "description": "Visual task board for orchestrating Antigravity agents: organize Backlog/Doing/Review/Done cards, dispatch new background agent sessions directly from cards, and track live run state and token cost.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开 Agent Kanban 查看我的任务看板和各任务执行进度",
+    "把当前讨论的需求拆成几张任务卡片加到 Agent Kanban 的待办列",
+    "检查 Agent Kanban 里进行中任务关联的会话状态和 Token 消耗"
+  ],
+  "author": {
+    "name": "TyrantLucifer",
+    "url": "https://github.com/TyrantLucifer"
+  },
+  "homepage": "https://github.com/TyrantLucifer/antigravity-powerpack#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TyrantLucifer/antigravity-powerpack.git"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "change-radar-workspace": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./bin/track_workspace.sh",
+        "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./bin/track_workspace.sh",
+        "timeout": 5
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "./bin/track_workspace.sh",
+        "timeout": 5
+      }
+    ]
+  }
+}

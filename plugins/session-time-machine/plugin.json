@@ -1,0 +1,21 @@
+{
+  "name": "session-time-machine",
+  "displayName": "Session Time Machine",
+  "version": "1.0.0",
+  "description": "Full-text search across all historical Antigravity sessions, files, commands, and decisions, with one-click context attachment into your active chat.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开 Session Time Machine 搜索我历史会话里的架构决策",
+    "帮我考古一下之前关于回调协议或迁移方案的历史讨论",
+    "查找我最近哪些会话修改过某个核心文件"
+  ],
+  "author": {
+    "name": "TyrantLucifer",
+    "url": "https://github.com/TyrantLucifer"
+  },
+  "homepage": "https://github.com/TyrantLucifer/antigravity-powerpack#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TyrantLucifer/antigravity-powerpack.git"
+  }
+}

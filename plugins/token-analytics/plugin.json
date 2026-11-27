@@ -1,0 +1,21 @@
+{
+  "name": "token-analytics",
+  "displayName": "Token Analytics",
+  "version": "1.0.0",
+  "description": "Track Antigravity token usage by day, week, month, and year with a calendar heatmap, session counts, latency, output speed, and customizable cost estimation.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开 Token Analytics 查看我的每日 Token 消耗和热力图",
+    "统计我本周和本月的 Token 用量、会话数与估算费用",
+    "对比不同模型的 Token 输出速度、响应延迟与成本占比"
+  ],
+  "author": {
+    "name": "TyrantLucifer",
+    "url": "https://github.com/TyrantLucifer"
+  },
+  "homepage": "https://github.com/TyrantLucifer/antigravity-powerpack#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TyrantLucifer/antigravity-powerpack.git"
+  }
+}

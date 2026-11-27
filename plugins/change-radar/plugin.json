@@ -1,0 +1,21 @@
+{
+  "name": "change-radar",
+  "displayName": "Change Radar",
+  "version": "1.0.0",
+  "description": "Visual AI change radar and interactive code review panel: Git diff heatmap, module dependency impact graph, inline diff preview, one-click file opening, and targeted Agent review dispatch.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开 Change Radar 查看当前仓库的改动全景图和热点模块",
+    "用 Change Radar 分析本次 AI 修改影响到了哪些模块并高亮高风险文件",
+    "检查当前工作区未提交的改动，挑出最需要重点 Review 的文件"
+  ],
+  "author": {
+    "name": "TyrantLucifer",
+    "url": "https://github.com/TyrantLucifer"
+  },
+  "homepage": "https://github.com/TyrantLucifer/antigravity-powerpack#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TyrantLucifer/antigravity-powerpack.git"
+  }
+}

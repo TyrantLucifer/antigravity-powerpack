@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <rect x="14" y="14" width="100" height="100" rx="22" fill="#0F172A" stroke="#F97316" stroke-width="4"/>
+  <!-- Radar rings -->
+  <circle cx="64" cy="64" r="34" stroke="#334155" stroke-width="2.5"/>
+  <circle cx="64" cy="64" r="22" stroke="#334155" stroke-width="2.5"/>
+  <circle cx="64" cy="64" r="10" stroke="#475569" stroke-width="2.5"/>
+  <!-- Crosshair -->
+  <line x1="64" y1="28" x2="64" y2="100" stroke="#334155" stroke-width="2"/>
+  <line x1="28" y1="64" x2="100" y2="64" stroke="#334155" stroke-width="2"/>
+  <!-- Sweep sector -->
+  <path d="M64 64 L64 30 A34 34 0 0 1 93.4 47 Z" fill="#F97316" fill-opacity="0.28"/>
+  <line x1="64" y1="64" x2="93.4" y2="47" stroke="#FB923C" stroke-width="3.5" stroke-linecap="round"/>
+  <!-- Blips -->
+  <circle cx="77" cy="46" r="5" fill="#F97316"/>
+  <circle cx="48" cy="52" r="4" fill="#38BDF8"/>
+  <circle cx="74" cy="78" r="4" fill="#10B981"/>
+  <circle cx="64" cy="64" r="3.5" fill="#F8FAFC"/>
+</svg>
