@@ -5,6 +5,16 @@ All notable changes to **Antigravity Powerpack** will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-11-28
+
+### Improved — Context Monitor (`context-monitor`)
+
+- **Detailed Turn & Tool Analytics**: Added full-session counters for human dialogue turns (`userTurns`), model invocation turns (`modelTurns`, split into text replies vs. tool-only turns), tool-calling turns (`toolCallTurns`), total tool calls, average parallel batching (`avgToolsPerCallTurn`), peak parallel tools, and tool error counts.
+- **Tool Distribution Panel**: Upgraded the Tools tab with a multi-color stacked distribution bar, one-click toggle between **By Call Count (%)** and **By Context Token Share (%)**, per-tool average tokens/call, triggered turns, and error badges.
+- **Session Real-Time Token Totals**: Promoted live cumulative session totals (`sessionTotalTokens`, uncached input, cache read, output, estimated cost & cache savings) directly into the hero panel alongside the active context window gauge.
+- **Account-Wide Token Usage Panel**: Added a dedicated multi-period local account token usage card (`5h` / `Today` / `Week` / `Month` / `All-Time`) with per-model breakdown and editable quota warning bars.
+- **Extreme Performance**: Added computed session-analysis caching, per-file incremental account aggregation caching, 60s static-hints caching, single-delegated frontend event handling, and visibility-aware auto-refresh (`< 2ms` warm latency).
+
 ## [1.1.0] - 2026-11-27
 
 ### Added

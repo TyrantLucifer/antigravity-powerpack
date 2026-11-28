@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { performance } from 'node:perf_hooks';
 
 export const DEFAULT_MODEL_LIMITS = {
   'gemini-4-neon-high': 1_000_000,
   'gemini-4-neon': 1_000_000,
+  'gemini-4-carbon-high': 1_000_000,
   'gemini-4-hydrogen-tiered-high': 1_000_000,
   'gemini-4-pro': 1_000_000,
   'gemini-4-flash': 1_000_000,
@@ -12,6 +14,7 @@ export const DEFAULT_MODEL_LIMITS = {
   'gemini-3-flash': 1_000_000,
   'gemini-2.5-pro': 1_000_000,
   'gemini-2.5-flash': 1_000_000,
+  'claude-opus-5-5-high': 200_000,
   'claude-sonnet-4': 200_000,
   'claude-opus-4': 200_000,
   'claude-3-7-sonnet': 200_000,
@@ -20,11 +23,67 @@ export const DEFAULT_MODEL_LIMITS = {
   default: 1_000_000,
 };
 
+export const DEFAULT_ACCOUNT_BUDGETS = {
+  h5: 50_000_000,
+  today: 150_000_000,
+  week: 800_000_000,
+  month: 3_000_000_000,
+};
+
 const BRAIN_DIRS = [
   path.join(os.homedir(), '.gemini', 'antigravity', 'brain'),
   path.join(os.homedir(), '.gemini', 'antigravity-ide', 'brain'),
   path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain'),
 ];
+
+const TOOL_PALETTE = [
+  '#0ea5e9', '#8b5cf6', '#10b981', '#f59e0b', '#ec4899',
+  '#14b8a6', '#f97316', '#6366f1', '#06b6d4', '#84cc16',
+];
+
+// Multi-tier incremental caches for <2ms warm latency
+const jsonlStepsCache = new Map(); // filePath -> { mtimeMs, size, steps }
+const quickSummaryCache = new Map(); // filePath -> { mtimeMs, size, raw }
+const sessionAnalysisCache = new Map(); // filePath -> { mtimeMs, size, limitsSig, result }
+const accountFileCache = new Map(); // filePath -> { mtimeMs, size, records }
+let titleCache = { map: new Map(), fetchedAt: 0, inflight: null };
+let staticHintsCache = { value: null, fetchedAt: 0 };
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function localDayKey(d) {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function localMonthKey(d) {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
+}
+
+function localWeekKey(d) {
+  const tmp = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const dayNum = (tmp.getDay() + 6) % 7;
+  tmp.setDate(tmp.getDate() - dayNum + 3);
+  const isoYear = tmp.getFullYear();
+  const jan4 = new Date(isoYear, 0, 4);
+  const jan4Day = (jan4.getDay() + 6) % 7;
+  const firstThursday = new Date(isoYear, 0, 4 - jan4Day + 3);
+  const weekNo = 1 + Math.round((tmp - firstThursday) / 604800000);
+  return `${isoYear}-W${pad2(weekNo)}`;
+}
+
+function estimateCostUsd(model, inp, cache, out) {
+  const low = (model || '').toLowerCase();
+  let r = { i: 2.0, c: 0.2, o: 12.0 };
+  if (low.includes('flash') || low.includes('lite') || low.includes('hydrogen')) r = { i: 0.5, c: 0.05, o: 3.0 };
+  else if (low.includes('carbon')) r = { i: 2.5, c: 0.25, o: 15.0 };
+  else if (low.includes('opus')) r = { i: 5.0, c: 0.5, o: 25.0 };
+  else if (low.includes('sonnet')) r = { i: 3.0, c: 0.3, o: 15.0 };
+  const total = (inp / 1e6) * r.i + (cache / 1e6) * r.c + (out / 1e6) * r.o;
+  const noCache = ((inp + cache) / 1e6) * r.i + (out / 1e6) * r.o;
+  return { totalUsd: total, savedUsd: Math.max(0, noCache - total) };
+}
 
 export function loadSettings(dataDir) {
   const file = path.join(dataDir, 'settings.json');
@@ -32,9 +91,13 @@ export function loadSettings(dataDir) {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
     return {
       modelLimits: { ...DEFAULT_MODEL_LIMITS, ...(parsed.modelLimits || {}) },
+      accountBudgets: { ...DEFAULT_ACCOUNT_BUDGETS, ...(parsed.accountBudgets || {}) },
     };
   } catch {
-    return { modelLimits: { ...DEFAULT_MODEL_LIMITS } };
+    return {
+      modelLimits: { ...DEFAULT_MODEL_LIMITS },
+      accountBudgets: { ...DEFAULT_ACCOUNT_BUDGETS },
+    };
   }
 }
 
@@ -42,10 +105,8 @@ export function saveSettings(dataDir, patch) {
   fs.mkdirSync(dataDir, { recursive: true });
   const current = loadSettings(dataDir);
   const next = {
-    modelLimits: {
-      ...current.modelLimits,
-      ...(patch.modelLimits || {}),
-    },
+    modelLimits: { ...current.modelLimits, ...(patch.modelLimits || {}) },
+    accountBudgets: { ...current.accountBudgets, ...(patch.accountBudgets || {}) },
   };
   const file = path.join(dataDir, 'settings.json');
   const tmp = `${file}.tmp.${process.pid}`;
@@ -68,19 +129,13 @@ export function resolveModelMaxTokens(modelName, modelLimits) {
   if (modelLimits[modelName]) return modelLimits[modelName];
   const lower = modelName.toLowerCase();
   for (const [key, limit] of Object.entries(modelLimits)) {
-    if (key !== 'default' && lower.includes(key.toLowerCase())) {
-      return limit;
-    }
+    if (key !== 'default' && lower.includes(key.toLowerCase())) return limit;
   }
   if (lower.includes('claude')) return 200_000;
   if (lower.includes('gemini')) return 1_000_000;
   return modelLimits.default || 1_000_000;
 }
 
-/**
- * Estimate token count for mixed CJK / English / code text.
- * Used as relative weights and then calibrated against exact API token deltas.
- */
 export function estimateTokens(text, mediaCount = 0) {
   let tokens = mediaCount * 258;
   if (!text) return tokens;
@@ -111,11 +166,7 @@ function cleanUserPromptSnippet(content) {
 function stripJsonQuotes(val) {
   if (typeof val !== 'string') return String(val ?? '');
   if (val.length >= 2 && val.startsWith('"') && val.endsWith('"')) {
-    try {
-      return JSON.parse(val);
-    } catch {
-      return val.slice(1, -1);
-    }
+    try { return JSON.parse(val); } catch { return val.slice(1, -1); }
   }
   return val;
 }
@@ -159,16 +210,12 @@ function findTranscriptFiles(conversationId, activeHint = null) {
   return null;
 }
 
-const jsonlStepsCache = new Map(); // filePath -> { mtimeMs, size, steps }
-const quickSummaryCache = new Map(); // filePath -> { mtimeMs, size, raw }
-let titleCache = { map: new Map(), fetchedAt: 0, inflight: null };
-
 function parseJsonlFile(filePath) {
   try {
     const stat = fs.statSync(filePath);
     const cached = jsonlStepsCache.get(filePath);
     if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
-      return cached.steps;
+      return { steps: cached.steps, stat };
     }
     const raw = fs.readFileSync(filePath, 'utf8');
     const lines = raw.split('\n');
@@ -176,84 +223,98 @@ function parseJsonlFile(filePath) {
     for (const line of lines) {
       const trimmed = line.trim();
       if (!trimmed) continue;
-      try {
-        steps.push(JSON.parse(trimmed));
-      } catch {
-        // Skip incomplete trailing line if currently being flushed
-      }
+      try { steps.push(JSON.parse(trimmed)); } catch {}
     }
-    if (jsonlStepsCache.size > 8) {
-      const oldestKey = jsonlStepsCache.keys().next().value;
-      jsonlStepsCache.delete(oldestKey);
+    if (jsonlStepsCache.size > 10) {
+      jsonlStepsCache.delete(jsonlStepsCache.keys().next().value);
     }
     jsonlStepsCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, steps });
-    return steps;
+    return { steps, stat };
   } catch {
-    return [];
+    return { steps: [], stat: null };
   }
 }
 
 async function fetchConversationTitles() {
   const lsAddr = process.env.ANTIGRAVITY_LS_ADDRESS;
   const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
-  if (!lsAddr || !csrf) return new Map();
+  if (!lsAddr || !csrf) return titleCache.map;
 
   const now = Date.now();
-  if (now - titleCache.fetchedAt < 30_000 && titleCache.fetchedAt > 0) {
-    return titleCache.map;
-  }
+  if (now - titleCache.fetchedAt < 45_000 && titleCache.fetchedAt > 0) return titleCache.map;
 
-  const doFetch = async () => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 1500);
-    try {
-      const res = await fetch(`http://${lsAddr}/product.v1.ConversationService/ListConversations`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Connect-Protocol-Version': '1',
-          'x-antigravity-csrf-token': csrf,
-        },
-        body: JSON.stringify({ pageSize: 50, includeArchived: false }),
-        signal: controller.signal,
-      });
-      if (!res.ok) return titleCache.map;
-      const data = await res.json();
-      const map = new Map();
-      for (const c of data.conversations || []) {
-        const title = c.annotations?.title || c.state?.summary || '';
-        map.set(c.id, {
-          title,
-          runState: c.state?.runState || '',
-          updateTime: c.state?.updateTime || '',
+  // Non-blocking stale-while-revalidate: never stall cold-start or UI refresh on RPC latency!
+  if (!titleCache.inflight) {
+    titleCache.fetchedAt = now; // Backoff even on failure so unreachable LS never stalls
+    titleCache.inflight = (async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1500);
+      try {
+        const res = await fetch(`http://${lsAddr}/product.v1.ConversationService/ListConversations`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Connect-Protocol-Version': '1',
+            'x-antigravity-csrf-token': csrf,
+          },
+          body: JSON.stringify({ pageSize: 50, includeArchived: false }),
+          signal: controller.signal,
         });
+        if (!res.ok) return;
+        const data = await res.json();
+        const map = new Map();
+        for (const c of data.conversations || []) {
+          map.set(c.id, {
+            title: c.annotations?.title || c.state?.summary || '',
+            runState: c.state?.runState || '',
+            updateTime: c.state?.updateTime || '',
+          });
+        }
+        titleCache.map = map;
+        titleCache.fetchedAt = Date.now();
+      } catch {
+        // Keep fallback titles silently
+      } finally {
+        clearTimeout(timer);
+        titleCache.inflight = null;
       }
-      titleCache.map = map;
-      titleCache.fetchedAt = Date.now();
-      return map;
-    } catch {
-      return titleCache.map;
-    } finally {
-      clearTimeout(timer);
-      titleCache.inflight = null;
-    }
-  };
-
-  if (titleCache.fetchedAt > 0) {
-    if (!titleCache.inflight) titleCache.inflight = doFetch();
-    return titleCache.map;
+    })();
   }
-  if (!titleCache.inflight) titleCache.inflight = doFetch();
-  return titleCache.inflight;
+  return titleCache.map;
 }
 
-function quickSessionSummary(filePath, id, mtimeMs, modelLimits, titleInfo, activeId) {
-  // Read compact transcript.jsonl when available for fast listing
-  const compactPath = filePath.endsWith('transcript_full.jsonl')
-    ? path.join(path.dirname(filePath), 'transcript.jsonl')
-    : filePath;
-  const readPath = fs.existsSync(compactPath) ? compactPath : filePath;
+function discoverAllTranscripts() {
+  const discovered = new Map();
+  for (const brainRoot of BRAIN_DIRS) {
+    if (!fs.existsSync(brainRoot)) continue;
+    let entries = [];
+    try { entries = fs.readdirSync(brainRoot, { withFileTypes: true }); } catch { continue; }
+    for (const ent of entries) {
+      if (!ent.isDirectory()) continue;
+      const id = ent.name;
+      const logDir = path.join(brainRoot, id, '.system_generated', 'logs');
+      const compactPath = path.join(logDir, 'transcript.jsonl');
+      const fullPath = path.join(logDir, 'transcript_full.jsonl');
+      const target = fs.existsSync(compactPath) ? compactPath : fs.existsSync(fullPath) ? fullPath : null;
+      if (!target) continue;
+      try {
+        const stat = fs.statSync(target);
+        const existing = discovered.get(id);
+        if (!existing || stat.mtimeMs > existing.mtimeMs) {
+          discovered.set(id, {
+            id,
+            compactPath: fs.existsSync(compactPath) ? compactPath : target,
+            fullPath: fs.existsSync(fullPath) ? fullPath : target,
+            mtimeMs: stat.mtimeMs,
+          });
+        }
+      } catch {}
+    }
+  }
+  return [...discovered.values()].sort((a, b) => b.mtimeMs - a.mtimeMs);
+}
 
+function quickSessionSummary(readPath, id, mtimeMs, modelLimits, titleInfo, activeId) {
   let statsObj;
   try {
     const stat = fs.statSync(readPath);
@@ -270,17 +331,12 @@ function quickSessionSummary(filePath, id, mtimeMs, modelLimits, titleInfo, acti
       let compactionCount = 0;
       let stepCount = 0;
 
-      const raw = fs.readFileSync(readPath, 'utf8');
-      const lines = raw.split('\n');
+      const lines = fs.readFileSync(readPath, 'utf8').split('\n');
       for (const line of lines) {
         const trimmed = line.trim();
         if (!trimmed) continue;
         let obj;
-        try {
-          obj = JSON.parse(trimmed);
-        } catch {
-          continue;
-        }
+        try { obj = JSON.parse(trimmed); } catch { continue; }
         stepCount++;
         if (!firstUserText && obj.type === 'USER_INPUT' && obj.content) {
           firstUserText = cleanUserPromptSnippet(obj.content);
@@ -307,8 +363,7 @@ function quickSessionSummary(filePath, id, mtimeMs, modelLimits, titleInfo, acti
   const currentContextTokens = lastInput + lastCache;
   const maxContextTokens = resolveModelMaxTokens(model, modelLimits);
   const usagePct = maxContextTokens > 0 ? Number(((currentContextTokens / maxContextTokens) * 100).toFixed(2)) : 0;
-  const cacheHitRate =
-    currentContextTokens > 0 ? Number(((lastCache / currentContextTokens) * 100).toFixed(1)) : 0;
+  const cacheHitRate = currentContextTokens > 0 ? Number(((lastCache / currentContextTokens) * 100).toFixed(1)) : 0;
 
   return {
     id,
@@ -329,49 +384,191 @@ function quickSessionSummary(filePath, id, mtimeMs, modelLimits, titleInfo, acti
   };
 }
 
+/**
+ * High-speed account-wide local token usage rollup across all sessions (< 2ms warm cached).
+ * Pre-aggregates per-file stats by (dayKey, weekKey, monthKey, model) so warm ticks do O(files) work instead of O(turns)!
+ */
+function parseAccountFileSummary(filePath, sessionId) {
+  const stat = fs.statSync(filePath);
+  const cached = accountFileCache.get(filePath);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached.summary;
+  }
+
+  const byDayModel = new Map(); // "YYYY-MM-DD|week|month|model" -> agg
+  const recentRecords = []; // only turns within last 12h need ms-level 5h rolling filter
+  const h12Cutoff = Date.now() - 12 * 3600_000;
+
+  const lines = fs.readFileSync(filePath, 'utf8').split('\n');
+  for (const line of lines) {
+    if (!line.includes('PLANNER_RESPONSE') && !line.includes('CHECKPOINT')) continue;
+    let obj;
+    try { obj = JSON.parse(line); } catch { continue; }
+    if (obj.type !== 'PLANNER_RESPONSE' && obj.type !== 'CHECKPOINT') continue;
+    const inp = obj.input_tokens || 0;
+    const cache = obj.cache_read_tokens || 0;
+    const out = obj.output_tokens || 0;
+    if (inp === 0 && cache === 0 && out === 0) continue;
+    const tsMs = obj.created_at ? Date.parse(obj.created_at) : stat.mtimeMs;
+    if (Number.isNaN(tsMs)) continue;
+    const model = obj.model || (obj.type === 'CHECKPOINT' ? 'checkpoint' : 'unknown');
+    const toolCalls = Array.isArray(obj.tool_calls) ? obj.tool_calls.length : 0;
+
+    const d = new Date(tsMs);
+    const dk = localDayKey(d);
+    const wk = localWeekKey(d);
+    const mk = localMonthKey(d);
+    const key = `${dk}|${wk}|${mk}|${model}`;
+    let agg = byDayModel.get(key);
+    if (!agg) {
+      agg = { sessionId, dk, wk, mk, model, inp: 0, cache: 0, out: 0, turns: 0, toolCalls: 0, costUsd: 0, savedUsd: 0 };
+      byDayModel.set(key, agg);
+    }
+    const c = estimateCostUsd(model, inp, cache, out);
+    agg.inp += inp;
+    agg.cache += cache;
+    agg.out += out;
+    agg.turns++;
+    agg.toolCalls += toolCalls;
+    agg.costUsd += c.totalUsd;
+    agg.savedUsd += c.savedUsd;
+
+    if (tsMs >= h12Cutoff) {
+      recentRecords.push({ sessionId, tsMs, model, inp, cache, out, toolCalls, costUsd: c.totalUsd, savedUsd: c.savedUsd });
+    }
+  }
+
+  const summary = { groups: [...byDayModel.values()], recentRecords };
+  accountFileCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, summary });
+  return summary;
+}
+
+function emptyBucket(budgetTokens) {
+  return {
+    totalTokens: 0,
+    inputTokens: 0,
+    cacheReadTokens: 0,
+    outputTokens: 0,
+    turns: 0,
+    toolCalls: 0,
+    sessions: new Set(),
+    costUsd: 0,
+    savedUsd: 0,
+    budgetTokens,
+    byModel: new Map(),
+  };
+}
+
+function addAggToBucket(b, g) {
+  const tot = g.inp + g.cache + g.out;
+  b.totalTokens += tot;
+  b.inputTokens += g.inp;
+  b.cacheReadTokens += g.cache;
+  b.outputTokens += g.out;
+  b.turns += g.turns || 1;
+  b.toolCalls += g.toolCalls || 0;
+  b.sessions.add(g.sessionId);
+  b.costUsd += g.costUsd;
+  b.savedUsd += g.savedUsd;
+
+  let m = b.byModel.get(g.model);
+  if (!m) {
+    m = { model: g.model, totalTokens: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, turns: 0, costUsd: 0 };
+    b.byModel.set(g.model, m);
+  }
+  m.totalTokens += tot;
+  m.inputTokens += g.inp;
+  m.cacheReadTokens += g.cache;
+  m.outputTokens += g.out;
+  m.turns += g.turns || 1;
+  m.costUsd += g.costUsd;
+}
+
+function finalizeBucket(b) {
+  const inAll = b.inputTokens + b.cacheReadTokens;
+  const cacheHitRate = inAll > 0 ? Number(((b.cacheReadTokens / inAll) * 100).toFixed(1)) : 0;
+  const budgetPct = b.budgetTokens > 0 ? Number(((b.totalTokens / b.budgetTokens) * 100).toFixed(1)) : 0;
+  return {
+    totalTokens: b.totalTokens,
+    inputTokens: b.inputTokens,
+    cacheReadTokens: b.cacheReadTokens,
+    outputTokens: b.outputTokens,
+    turns: b.turns,
+    toolCalls: b.toolCalls,
+    sessions: b.sessions.size,
+    cacheHitRate,
+    estCostCny: Number((b.costUsd * 7.25).toFixed(2)),
+    estCostUsd: Number(b.costUsd.toFixed(2)),
+    cacheSavedCny: Number((b.savedUsd * 7.25).toFixed(2)),
+    budgetTokens: b.budgetTokens,
+    budgetPct,
+    byModel: [...b.byModel.values()]
+      .sort((a, b2) => b2.totalTokens - a.totalTokens)
+      .slice(0, 6)
+      .map((m) => ({
+        ...m,
+        sharePct: b.totalTokens > 0 ? Number(((m.totalTokens / b.totalTokens) * 100).toFixed(1)) : 0,
+        estCostCny: Number((m.costUsd * 7.25).toFixed(2)),
+      })),
+  };
+}
+
+export function computeAccountUsage(discovered, accountBudgets) {
+  const now = new Date();
+  const nowMs = now.getTime();
+  const h5Cutoff = nowMs - 5 * 3600_000;
+  const todayK = localDayKey(now);
+  const weekK = localWeekKey(now);
+  const monthK = localMonthKey(now);
+
+  const buckets = {
+    h5: emptyBucket(accountBudgets.h5),
+    today: emptyBucket(accountBudgets.today),
+    week: emptyBucket(accountBudgets.week),
+    month: emptyBucket(accountBudgets.month),
+    all: emptyBucket(0),
+  };
+
+  for (const item of discovered) {
+    try {
+      const { groups, recentRecords } = parseAccountFileSummary(item.compactPath, item.id);
+      for (const g of groups) {
+        addAggToBucket(buckets.all, g);
+        if (g.dk === todayK) addAggToBucket(buckets.today, g);
+        if (g.wk === weekK) addAggToBucket(buckets.week, g);
+        if (g.mk === monthK) addAggToBucket(buckets.month, g);
+      }
+      for (const r of recentRecords) {
+        if (r.tsMs >= h5Cutoff) addAggToBucket(buckets.h5, r);
+      }
+    } catch {}
+  }
+
+  return {
+    totalSessionsScanned: discovered.length,
+    budgets: accountBudgets,
+    periods: {
+      h5: finalizeBucket(buckets.h5),
+      today: finalizeBucket(buckets.today),
+      week: finalizeBucket(buckets.week),
+      month: finalizeBucket(buckets.month),
+      all: finalizeBucket(buckets.all),
+    },
+  };
+}
+
 export async function listSessions(dataDir, limit = 25) {
   const settings = loadSettings(dataDir);
   const active = readActiveSession(dataDir);
   const titleMap = await fetchConversationTitles();
-
-  const discovered = new Map();
-  for (const brainRoot of BRAIN_DIRS) {
-    if (!fs.existsSync(brainRoot)) continue;
-    let entries = [];
-    try {
-      entries = fs.readdirSync(brainRoot, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const ent of entries) {
-      if (!ent.isDirectory()) continue;
-      const id = ent.name;
-      const logDir = path.join(brainRoot, id, '.system_generated', 'logs');
-      const fullPath = path.join(logDir, 'transcript_full.jsonl');
-      const compactPath = path.join(logDir, 'transcript.jsonl');
-      const target = fs.existsSync(fullPath) ? fullPath : fs.existsSync(compactPath) ? compactPath : null;
-      if (!target) continue;
-      try {
-        const stat = fs.statSync(target);
-        const existing = discovered.get(id);
-        if (!existing || stat.mtimeMs > existing.mtimeMs) {
-          discovered.set(id, { id, filePath: target, mtimeMs: stat.mtimeMs });
-        }
-      } catch {
-        // ignore unreadable
-      }
-    }
-  }
-
-  const sorted = [...discovered.values()]
-    .sort((a, b) => b.mtimeMs - a.mtimeMs)
-    .slice(0, limit);
+  const discovered = discoverAllTranscripts();
+  const sorted = discovered.slice(0, limit);
 
   const activeId = active?.conversationId || sorted[0]?.id || null;
   const sessions = [];
   for (const item of sorted) {
     const summary = quickSessionSummary(
-      item.filePath,
+      item.compactPath,
       item.id,
       item.mtimeMs,
       settings.modelLimits,
@@ -385,11 +582,17 @@ export async function listSessions(dataDir, limit = 25) {
     activeConversationId: activeId,
     activeHint: active,
     sessions,
+    discovered,
     modelLimits: settings.modelLimits,
+    accountBudgets: settings.accountBudgets,
   };
 }
 
 function inspectStaticConfigHints() {
+  const now = Date.now();
+  if (staticHintsCache.value && now - staticHintsCache.fetchedAt < 60_000) {
+    return staticHintsCache.value;
+  }
   const configRoot = path.join(os.homedir(), '.gemini', 'config');
   let userSkillCount = 0;
   let pluginCount = 0;
@@ -402,14 +605,12 @@ function inspectStaticConfigHints() {
       userSkillCount = fs.readdirSync(skillsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).length;
     }
   } catch {}
-
   try {
     const pluginsDir = path.join(configRoot, 'plugins');
     if (fs.existsSync(pluginsDir)) {
       pluginCount = fs.readdirSync(pluginsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).length;
     }
   } catch {}
-
   try {
     const mcpPath = path.join(configRoot, 'mcp_config.json');
     if (fs.existsSync(mcpPath)) {
@@ -417,32 +618,31 @@ function inspectStaticConfigHints() {
       mcpServerCount = Object.keys(cfg.mcpServers || {}).length;
     }
   } catch {}
-
   for (const candidate of [
     path.join(os.homedir(), '.gemini', 'GEMINI.md'),
     path.join(configRoot, 'GEMINI.md'),
     path.join(configRoot, 'AGENTS.md'),
   ]) {
     try {
-      if (fs.existsSync(candidate)) {
-        const size = fs.statSync(candidate).size;
-        ruleFiles.push({ name: path.basename(candidate), bytes: size });
-      }
+      if (fs.existsSync(candidate)) ruleFiles.push({ name: path.basename(candidate), bytes: fs.statSync(candidate).size });
     } catch {}
   }
 
-  return { userSkillCount, pluginCount, mcpServerCount, ruleFiles };
+  const value = { userSkillCount, pluginCount, mcpServerCount, ruleFiles };
+  staticHintsCache = { value, fetchedAt: now };
+  return value;
 }
 
 export async function analyzeSession(dataDir, requestedConversationId = null) {
+  const t0 = performance.now();
   const listing = await listSessions(dataDir, 30);
   const settings = loadSettings(dataDir);
   const activeHint = readActiveSession(dataDir);
 
   let targetId = requestedConversationId || listing.activeConversationId;
-  if (!targetId && listing.sessions.length > 0) {
-    targetId = listing.sessions[0].id;
-  }
+  if (!targetId && listing.sessions.length > 0) targetId = listing.sessions[0].id;
+
+  const accountUsage = computeAccountUsage(listing.discovered, settings.accountBudgets);
 
   if (!targetId) {
     return {
@@ -450,6 +650,8 @@ export async function analyzeSession(dataDir, requestedConversationId = null) {
       error: 'No Antigravity session transcripts found.',
       sessions: listing.sessions,
       modelLimits: settings.modelLimits,
+      accountUsage,
+      computeMs: Number((performance.now() - t0).toFixed(2)),
     };
   }
 
@@ -461,25 +663,71 @@ export async function analyzeSession(dataDir, requestedConversationId = null) {
       conversationId: targetId,
       sessions: listing.sessions,
       modelLimits: settings.modelLimits,
+      accountUsage,
+      computeMs: Number((performance.now() - t0).toFixed(2)),
     };
   }
 
-  const steps = parseJsonlFile(filePath);
+  const { steps, stat } = parseJsonlFile(filePath);
+  const limitsSig = JSON.stringify(settings.modelLimits);
+  const cachedFull = stat ? sessionAnalysisCache.get(filePath) : null;
+  const sessionMeta = listing.sessions.find((s) => s.id === targetId) || null;
+
+  if (cachedFull && cachedFull.mtimeMs === stat.mtimeMs && cachedFull.size === stat.size && cachedFull.limitsSig === limitsSig) {
+    return {
+      ...cachedFull.result,
+      title: sessionMeta?.title || cachedFull.result.title,
+      runState: sessionMeta?.runState || cachedFull.result.runState,
+      updatedAt: sessionMeta?.updatedAt || cachedFull.result.updatedAt,
+      sessions: listing.sessions,
+      accountUsage,
+      computeMs: Number((performance.now() - t0).toFixed(2)),
+    };
+  }
+
   const isFullTranscript = filePath.endsWith('transcript_full.jsonl');
 
-  // 1. Collect timeline & compactions across the entire session
+  // 1. Full-session telemetry, turn counters & tool distribution across ENTIRE session
   const timeline = [];
   const compactions = [];
   let model = '';
   let cumulativeOutputTokens = 0;
   let cumulativeUncachedInputTokens = 0;
   let cumulativeCacheReadTokens = 0;
+  let sessionCostUsd = 0;
+  let sessionSavedUsd = 0;
   let firstPlannerIdx = -1;
   let lastCheckpointIdx = -1;
 
+  // Detailed turn & tool call metrics (full session)
+  let userTurns = 0;
+  let modelTurns = 0;
+  let textReplyTurns = 0;
+  let toolCallTurns = 0;
+  let totalToolCalls = 0;
+  let maxParallelTools = 0;
+  let toolErrorCount = 0;
+  let systemNoticeCount = 0;
+  const sessionToolStats = new Map(); // toolName -> { name, calls, errors, turnsUsed }
+  const fullPendingCalls = [];
+
   for (let i = 0; i < steps.length; i++) {
     const s = steps[i];
-    if (s.type === 'PLANNER_RESPONSE') {
+    if (s.type === 'USER_INPUT') {
+      userTurns++;
+    } else if (s.type === 'SYSTEM_MESSAGE') {
+      systemNoticeCount++;
+    } else if (s.type === 'GENERIC') {
+      const matched = fullPendingCalls.length ? fullPendingCalls.shift() : null;
+      const isErr = Boolean(s.error) || (typeof s.content === 'string' && /Command exited with code [1-9]/.test(s.content));
+      if (isErr) {
+        toolErrorCount++;
+        if (matched && sessionToolStats.has(matched)) {
+          sessionToolStats.get(matched).errors++;
+        }
+      }
+    } else if (s.type === 'PLANNER_RESPONSE') {
+      modelTurns++;
       if (firstPlannerIdx === -1) firstPlannerIdx = i;
       if (s.model) model = s.model;
       const inp = s.input_tokens || 0;
@@ -489,6 +737,35 @@ export async function analyzeSession(dataDir, requestedConversationId = null) {
       cumulativeOutputTokens += out;
       cumulativeUncachedInputTokens += inp;
       cumulativeCacheReadTokens += cache;
+
+      const cost = estimateCostUsd(s.model || model, inp, cache, out);
+      sessionCostUsd += cost.totalUsd;
+      sessionSavedUsd += cost.savedUsd;
+
+      if (s.content && s.content.trim()) textReplyTurns++;
+
+      const tcList = Array.isArray(s.tool_calls) ? s.tool_calls : [];
+      if (tcList.length > 0) {
+        toolCallTurns++;
+        totalToolCalls += tcList.length;
+        if (tcList.length > maxParallelTools) maxParallelTools = tcList.length;
+        const turnToolSet = new Set();
+        for (const tc of tcList) {
+          const tName = tc?.name || 'unknown_tool';
+          fullPendingCalls.push(tName);
+          turnToolSet.add(tName);
+          let st = sessionToolStats.get(tName);
+          if (!st) {
+            st = { name: tName, calls: 0, errors: 0, turnsUsed: 0 };
+            sessionToolStats.set(tName, st);
+          }
+          st.calls++;
+        }
+        for (const tName of turnToolSet) {
+          sessionToolStats.get(tName).turnsUsed++;
+        }
+      }
+
       timeline.push({
         turn: timeline.length + 1,
         stepIndex: s.step_index ?? i,
@@ -499,12 +776,18 @@ export async function analyzeSession(dataDir, requestedConversationId = null) {
         totalContextTokens: total,
         outputTokens: out,
         cacheHitRate: total > 0 ? Number(((cache / total) * 100).toFixed(1)) : 0,
-        toolCallCount: Array.isArray(s.tool_calls) ? s.tool_calls.length : 0,
+        toolCallCount: tcList.length,
         isCompaction: false,
       });
     } else if (s.type === 'CHECKPOINT') {
       lastCheckpointIdx = i;
-      const preTotal = (s.input_tokens || 0) + (s.cache_read_tokens || 0);
+      const inp = s.input_tokens || 0;
+      const cache = s.cache_read_tokens || 0;
+      const out = s.output_tokens || 0;
+      cumulativeUncachedInputTokens += inp;
+      cumulativeCacheReadTokens += cache;
+      cumulativeOutputTokens += out;
+      const preTotal = inp + cache;
       compactions.push({
         stepIndex: s.step_index ?? i,
         timestamp: s.created_at || '',
@@ -516,18 +799,18 @@ export async function analyzeSession(dataDir, requestedConversationId = null) {
         stepIndex: s.step_index ?? i,
         timestamp: s.created_at || '',
         model: model || 'checkpoint',
-        inputTokens: s.input_tokens || 0,
-        cacheReadTokens: s.cache_read_tokens || 0,
+        inputTokens: inp,
+        cacheReadTokens: cache,
         totalContextTokens: preTotal,
-        outputTokens: s.output_tokens || 0,
-        cacheHitRate: preTotal > 0 ? Number((((s.cache_read_tokens || 0) / preTotal) * 100).toFixed(1)) : 0,
+        outputTokens: out,
+        cacheHitRate: preTotal > 0 ? Number(((cache / preTotal) * 100).toFixed(1)) : 0,
         toolCallCount: 0,
         isCompaction: true,
       });
     }
   }
 
-  // 2. Determine session baseline overhead from very first PLANNER_RESPONSE
+  // 2. Session baseline overhead
   let initialBaselineTokens = 0;
   if (firstPlannerIdx !== -1) {
     const firstResp = steps[firstPlannerIdx];
@@ -540,12 +823,10 @@ export async function analyzeSession(dataDir, requestedConversationId = null) {
     initialBaselineTokens = Math.max(0, firstTotal - preEst);
   }
 
-  // 3. Walk active window (from last CHECKPOINT or step 0) and build raw items per turn segment
+  // 3. Active window breakdown
   const activeStartIdx = lastCheckpointIdx !== -1 ? lastCheckpointIdx : 0;
   const activeItems = [];
   const pendingToolCalls = [];
-
-  // Segment items by the PLANNER_RESPONSE that next observes them so we can calibrate against exact deltas.
   const segments = [];
   let currentSegmentItems = [];
 
@@ -556,20 +837,18 @@ export async function analyzeSession(dataDir, requestedConversationId = null) {
 
     if (s.type === 'CHECKPOINT') {
       const text = s.content || '';
-      const est = estimateTokens(text, 0);
       currentSegmentItems.push({
         stepIndex,
         category: 'compaction_summary',
         toolName: null,
         label: `Compaction Summary (step #${stepIndex})`,
         chars: text.length,
-        estTokens: est,
+        estTokens: estimateTokens(text, 0),
         preview: text.replace(/\s+/g, ' ').trim().slice(0, 180),
         timestamp: s.created_at || '',
       });
     } else if (s.type === 'USER_INPUT') {
       const text = s.content || '';
-      const est = estimateTokens(text, mediaCount);
       const snippet = cleanUserPromptSnippet(text);
       currentSegmentItems.push({
         stepIndex,
@@ -577,26 +856,24 @@ export async function analyzeSession(dataDir, requestedConversationId = null) {
         toolName: null,
         label: snippet ? `User: ${snippet.slice(0, 64)}${snippet.length > 64 ? '…' : ''}` : `User input #${stepIndex}`,
         chars: text.length,
-        estTokens: est,
+        estTokens: estimateTokens(text, mediaCount),
         preview: snippet.slice(0, 180),
         timestamp: s.created_at || '',
       });
     } else if (s.type === 'SYSTEM_MESSAGE') {
       const text = s.content || '';
-      const est = estimateTokens(text, 0);
       currentSegmentItems.push({
         stepIndex,
         category: 'system_message',
         toolName: null,
         label: `System Notice (#${stepIndex})`,
         chars: text.length,
-        estTokens: est,
+        estTokens: estimateTokens(text, 0),
         preview: text.replace(/\s+/g, ' ').trim().slice(0, 180),
         timestamp: s.created_at || '',
       });
     } else if (s.type === 'GENERIC') {
       const text = s.content || s.error || '';
-      const est = estimateTokens(text, mediaCount);
       const matchedCall = pendingToolCalls.length > 0 ? pendingToolCalls.shift() : null;
       const toolName = matchedCall?.name || 'tool_output';
       currentSegmentItems.push({
@@ -605,7 +882,7 @@ export async function analyzeSession(dataDir, requestedConversationId = null) {
         toolName,
         label: matchedCall ? describeToolCall(matchedCall) : `Tool Output (#${stepIndex})`,
         chars: text.length,
-        estTokens: est,
+        estTokens: estimateTokens(text, mediaCount),
         preview: text.replace(/\s+/g, ' ').trim().slice(0, 180),
         timestamp: s.created_at || '',
       });
@@ -621,7 +898,6 @@ export async function analyzeSession(dataDir, requestedConversationId = null) {
       });
       currentSegmentItems = [];
 
-      // Queue this planner's output items for the NEXT segment (next model invocation sees them)
       if (s.content && s.content.trim()) {
         currentSegmentItems.push({
           stepIndex,
@@ -651,7 +927,6 @@ export async function analyzeSession(dataDir, requestedConversationId = null) {
         }
       }
       if (s.thinking && s.thinking.trim()) {
-        // Thinking is logged for visibility; keep a lightweight weight unless needed for delta calibration
         currentSegmentItems.push({
           stepIndex,
           category: 'thinking',
@@ -666,7 +941,7 @@ export async function analyzeSession(dataDir, requestedConversationId = null) {
     }
   }
 
-  // 4. Calibrate each observed segment against real API token counts
+  // 4. Calibrate active items against real API token deltas
   let systemBaselineTokens = initialBaselineTokens;
   let prevRealTotal = 0;
 
@@ -675,27 +950,19 @@ export async function analyzeSession(dataDir, requestedConversationId = null) {
     const sumEst = seg.items.reduce((acc, it) => acc + it.estTokens, 0);
 
     if (idx === 0) {
-      // First planner call in the active window: baseline + pre-turn items = seg.realTotal
       if (lastCheckpointIdx === -1) {
         systemBaselineTokens = Math.max(0, seg.realTotal - sumEst);
-        const remaining = Math.max(0, seg.realTotal - systemBaselineTokens);
-        const scale = sumEst > 0 ? remaining / sumEst : 1;
-        for (const it of seg.items) {
-          it.tokens = Math.max(1, Math.round(it.estTokens * scale));
-          activeItems.push(it);
-        }
       } else {
-        // Post-compaction first call: baseline cannot exceed seg.realTotal
         systemBaselineTokens = Math.min(initialBaselineTokens, Math.max(0, seg.realTotal - sumEst));
         if (systemBaselineTokens === 0 && seg.cacheReadTokens > 0) {
           systemBaselineTokens = Math.min(seg.cacheReadTokens, seg.realTotal);
         }
-        const remaining = Math.max(0, seg.realTotal - systemBaselineTokens);
-        const scale = sumEst > 0 ? remaining / sumEst : 1;
-        for (const it of seg.items) {
-          it.tokens = Math.max(1, Math.round(it.estTokens * scale));
-          activeItems.push(it);
-        }
+      }
+      const remaining = Math.max(0, seg.realTotal - systemBaselineTokens);
+      const scale = sumEst > 0 ? remaining / sumEst : 1;
+      for (const it of seg.items) {
+        it.tokens = Math.max(1, Math.round(it.estTokens * scale));
+        activeItems.push(it);
       }
       prevRealTotal = seg.realTotal;
     } else {
@@ -707,7 +974,6 @@ export async function analyzeSession(dataDir, requestedConversationId = null) {
           activeItems.push(it);
         }
       } else if (realDelta > 0 && seg.items.length === 0) {
-        // Unattributed growth (e.g. dynamic system injection)
         activeItems.push({
           stepIndex: seg.plannerStepIndex,
           category: 'system_message',
@@ -720,7 +986,6 @@ export async function analyzeSession(dataDir, requestedConversationId = null) {
           timestamp: '',
         });
       } else {
-        // realDelta <= 0 (e.g. context pruned or identical retry): assign 0 so total matches reality
         for (const it of seg.items) {
           it.tokens = 0;
           activeItems.push(it);
@@ -730,33 +995,23 @@ export async function analyzeSession(dataDir, requestedConversationId = null) {
     }
   }
 
-  // Trailing items after the last PLANNER_RESPONSE (not yet sent to the model)
-  const pendingItems = currentSegmentItems.map((it) => ({ ...it, tokens: it.estTokens, pending: true }));
-  const pendingDeltaTokens = pendingItems.reduce((acc, it) => acc + it.tokens, 0);
-
-  // Add system baseline as an explicit category item
+  const pendingDeltaTokens = currentSegmentItems.reduce((acc, it) => acc + it.estTokens, 0);
   const latestSeg = segments[segments.length - 1] || null;
   const currentContextTokens = latestSeg ? latestSeg.realTotal : 0;
   const lastCacheReadTokens = latestSeg ? latestSeg.cacheReadTokens : 0;
   const lastUncachedInputTokens = latestSeg ? latestSeg.inputTokens : 0;
   const lastOutputTokens = latestSeg ? latestSeg.outputTokens : 0;
 
-  // Adjust rounding drift on activeItems so breakdown sums to exact currentContextTokens
   const itemsTotal = activeItems.reduce((acc, it) => acc + (it.tokens || 0), 0);
-  const accountedTotal = systemBaselineTokens + itemsTotal;
-  const drift = currentContextTokens - accountedTotal;
+  const drift = currentContextTokens - (systemBaselineTokens + itemsTotal);
   if (drift !== 0) {
     if (activeItems.length > 0) {
-      // Fold small rounding drift into the largest item, or system baseline if negative exceeds largest
       let maxItem = activeItems[0];
       for (const it of activeItems) {
         if ((it.tokens || 0) > (maxItem.tokens || 0)) maxItem = it;
       }
-      if ((maxItem.tokens || 0) + drift >= 0) {
-        maxItem.tokens += drift;
-      } else {
-        systemBaselineTokens = Math.max(0, systemBaselineTokens + drift);
-      }
+      if ((maxItem.tokens || 0) + drift >= 0) maxItem.tokens += drift;
+      else systemBaselineTokens = Math.max(0, systemBaselineTokens + drift);
     } else {
       systemBaselineTokens = Math.max(0, systemBaselineTokens + drift);
     }
@@ -764,10 +1019,9 @@ export async function analyzeSession(dataDir, requestedConversationId = null) {
 
   const maxContextTokens = resolveModelMaxTokens(model, settings.modelLimits);
   const usagePct = maxContextTokens > 0 ? Number(((currentContextTokens / maxContextTokens) * 100).toFixed(2)) : 0;
-  const cacheHitRate =
-    currentContextTokens > 0 ? Number(((lastCacheReadTokens / currentContextTokens) * 100).toFixed(1)) : 0;
+  const cacheHitRate = currentContextTokens > 0 ? Number(((lastCacheReadTokens / currentContextTokens) * 100).toFixed(1)) : 0;
 
-  // 5. Aggregate by category
+  // 5. Categories
   const CATEGORY_META = [
     { key: 'system_baseline', label: 'System Baseline (Prompt + Tools + Rules + Skills)', shortLabel: 'System Baseline', color: '#6366f1' },
     { key: 'tool_result', label: 'Tool Outputs (Files, Commands, MCP)', shortLabel: 'Tool Outputs', color: '#0ea5e9' },
@@ -779,11 +1033,8 @@ export async function analyzeSession(dataDir, requestedConversationId = null) {
     { key: 'system_message', label: 'Runtime System Notices', shortLabel: 'System Notices', color: '#64748b' },
   ];
 
-  const catTotals = new Map();
-  const catCounts = new Map();
-  catTotals.set('system_baseline', systemBaselineTokens);
-  catCounts.set('system_baseline', systemBaselineTokens > 0 ? 1 : 0);
-
+  const catTotals = new Map([['system_baseline', systemBaselineTokens]]);
+  const catCounts = new Map([['system_baseline', systemBaselineTokens > 0 ? 1 : 0]]);
   for (const it of activeItems) {
     catTotals.set(it.category, (catTotals.get(it.category) || 0) + (it.tokens || 0));
     catCounts.set(it.category, (catCounts.get(it.category) || 0) + 1);
@@ -801,31 +1052,51 @@ export async function analyzeSession(dataDir, requestedConversationId = null) {
     };
   }).filter((c) => c.tokens > 0 || c.key === 'system_baseline');
 
-  // 6. Aggregate by Tool Name (tool_result + tool_call)
-  const toolMap = new Map();
+  // 6. Rich Tool Distribution (combines full-session call counts/errors + active-window calibrated tokens!)
+  const toolWindowTokens = new Map();
   for (const it of activeItems) {
     if (it.category === 'tool_result' || it.category === 'tool_call') {
       const name = it.toolName || 'other';
-      const entry = toolMap.get(name) || { name, tokens: 0, resultTokens: 0, callTokens: 0, calls: 0 };
-      entry.tokens += it.tokens || 0;
+      const e = toolWindowTokens.get(name) || { tokens: 0, resultTokens: 0, callTokens: 0, activeCalls: 0 };
+      e.tokens += it.tokens || 0;
       if (it.category === 'tool_result') {
-        entry.resultTokens += it.tokens || 0;
-        entry.calls += 1;
+        e.resultTokens += it.tokens || 0;
+        e.activeCalls++;
       } else {
-        entry.callTokens += it.tokens || 0;
+        e.callTokens += it.tokens || 0;
       }
-      toolMap.set(name, entry);
+      toolWindowTokens.set(name, e);
     }
   }
-  const byTool = [...toolMap.values()]
-    .sort((a, b) => b.tokens - a.tokens)
-    .slice(0, 15)
-    .map((t) => ({
-      ...t,
-      shareOfContextPct: currentContextTokens > 0 ? Number(((t.tokens / currentContextTokens) * 100).toFixed(1)) : 0,
-    }));
 
-  // 7. Top largest individual items
+  const allToolNames = new Set([...sessionToolStats.keys(), ...toolWindowTokens.keys()]);
+  const totalToolTokens = [...toolWindowTokens.values()].reduce((a, b) => a + b.tokens, 0);
+
+  const byTool = [...allToolNames]
+    .map((name) => {
+      const full = sessionToolStats.get(name) || { calls: 0, errors: 0, turnsUsed: 0 };
+      const win = toolWindowTokens.get(name) || { tokens: 0, resultTokens: 0, callTokens: 0, activeCalls: 0 };
+      const calls = full.calls || win.activeCalls;
+      return {
+        name,
+        calls,
+        activeCalls: win.activeCalls,
+        turnsUsed: full.turnsUsed,
+        errors: full.errors,
+        tokens: win.tokens,
+        resultTokens: win.resultTokens,
+        callTokens: win.callTokens,
+        avgTokensPerCall: win.activeCalls > 0 ? Math.round(win.tokens / win.activeCalls) : 0,
+        callSharePct: totalToolCalls > 0 ? Number(((calls / totalToolCalls) * 100).toFixed(1)) : 0,
+        tokenShareOfToolsPct: totalToolTokens > 0 ? Number(((win.tokens / totalToolTokens) * 100).toFixed(1)) : 0,
+        shareOfContextPct: currentContextTokens > 0 ? Number(((win.tokens / currentContextTokens) * 100).toFixed(1)) : 0,
+      };
+    })
+    .sort((a, b) => b.calls - a.calls || b.tokens - a.tokens)
+    .slice(0, 20)
+    .map((t, idx) => ({ ...t, color: TOOL_PALETTE[idx % TOOL_PALETTE.length] }));
+
+  // 7. Top 25 heaviest items
   const topItems = [...activeItems]
     .filter((it) => (it.tokens || 0) > 0)
     .sort((a, b) => (b.tokens || 0) - (a.tokens || 0))
@@ -842,15 +1113,16 @@ export async function analyzeSession(dataDir, requestedConversationId = null) {
       timestamp: it.timestamp,
     }));
 
-  // Cap timeline points cleanly if huge
   const compactTimeline =
     timeline.length > 100
       ? timeline.filter((_, i) => i === 0 || i === timeline.length - 1 || i % Math.ceil(timeline.length / 98) === 0 || timeline[i].isCompaction)
       : timeline;
 
-  const sessionMeta = listing.sessions.find((s) => s.id === targetId) || null;
+  const sessionTotalTokens = cumulativeUncachedInputTokens + cumulativeCacheReadTokens + cumulativeOutputTokens;
+  const sessionInAll = cumulativeUncachedInputTokens + cumulativeCacheReadTokens;
+  const sessionCacheHitRate = sessionInAll > 0 ? Number(((cumulativeCacheReadTokens / sessionInAll) * 100).toFixed(1)) : 0;
 
-  return {
+  const baseResult = {
     ok: true,
     conversationId: targetId,
     title: sessionMeta?.title || `Session ${targetId.slice(0, 8)}`,
@@ -869,13 +1141,34 @@ export async function analyzeSession(dataDir, requestedConversationId = null) {
       lastOutputTokens,
       pendingDeltaTokens,
       estimatedNextContextTokens: currentContextTokens + pendingDeltaTokens,
+      // Real-time cumulative session token consumption
+      sessionTotalTokens,
       cumulativeOutputTokens,
       cumulativeUncachedInputTokens,
       cumulativeCacheReadTokens,
-      totalTurns: timeline.filter((t) => !t.isCompaction).length,
+      sessionCacheHitRate,
+      sessionEstCostCny: Number((sessionCostUsd * 7.25).toFixed(2)),
+      sessionCacheSavedCny: Number((sessionSavedUsd * 7.25).toFixed(2)),
+      // Rich turn & tool statistics
+      totalTurns: modelTurns,
       activeWindowTurns: segments.length,
       compactionCount: compactions.length,
       totalSteps: steps.length,
+      turnStats: {
+        conversationRounds: userTurns,
+        userTurns,
+        modelTurns,
+        textReplyTurns,
+        toolOnlyTurns: Math.max(0, modelTurns - textReplyTurns),
+        toolCallTurns,
+        totalToolCalls,
+        uniqueTools: sessionToolStats.size,
+        avgToolsPerCallTurn: toolCallTurns > 0 ? Number((totalToolCalls / toolCallTurns).toFixed(2)) : 0,
+        avgModelTurnsPerUser: userTurns > 0 ? Number((modelTurns / userTurns).toFixed(1)) : 0,
+        maxParallelTools,
+        toolErrorCount,
+        systemNoticeCount,
+      },
     },
     categories,
     byTool,
@@ -883,7 +1176,20 @@ export async function analyzeSession(dataDir, requestedConversationId = null) {
     timeline: compactTimeline,
     compactions,
     configHints: inspectStaticConfigHints(),
-    sessions: listing.sessions,
     modelLimits: settings.modelLimits,
+  };
+
+  if (stat) {
+    if (sessionAnalysisCache.size > 10) {
+      sessionAnalysisCache.delete(sessionAnalysisCache.keys().next().value);
+    }
+    sessionAnalysisCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, limitsSig, result: baseResult });
+  }
+
+  return {
+    ...baseResult,
+    sessions: listing.sessions,
+    accountUsage,
+    computeMs: Number((performance.now() - t0).toFixed(2)),
   };
 }

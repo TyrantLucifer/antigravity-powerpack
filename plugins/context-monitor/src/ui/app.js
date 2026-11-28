@@ -4,16 +4,20 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 
-const app = new App({ name: 'Context Monitor', version: '1.0.0' }, {});
+const app = new App({ name: 'Context Monitor', version: '1.2.0' }, {});
 
 const state = {
   data: null,
   selectedSessionId: null,
   activeTab: 'categories', // 'categories' | 'tools' | 'items' | 'timeline'
   barMode: 'context', // 'context' | 'window'
+  toolSortMode: 'calls', // 'calls' | 'tokens'
+  acctPeriod: 'today', // 'h5' | 'today' | 'week' | 'month' | 'all'
+  showAcctModels: false,
+  editingLimit: false,
+  editingBudget: false,
   autoRefresh: false,
   loading: false,
-  editingLimit: false,
   expandedSteps: new Set(),
   error: null,
   timerId: null,
@@ -32,6 +36,7 @@ const CAT_COLORS = {
 
 function fmtTok(n) {
   const num = Number(n || 0);
+  if (num >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(2)}B`;
   if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
   if (num >= 10_000) return `${(num / 1_000).toFixed(1)}K`;
   if (num >= 1_000) return `${(num / 1_000).toFixed(2)}K`;
@@ -54,6 +59,12 @@ function usageBadgeClass(pct) {
   if (pct >= 80) return 'badge-danger';
   if (pct >= 60) return 'badge-warn';
   return 'badge-ok';
+}
+
+function barColor(pct) {
+  if (pct >= 85) return '#ef4444';
+  if (pct >= 60) return '#f59e0b';
+  return '#10b981';
 }
 
 function formatTimeAgo(iso) {
@@ -82,9 +93,7 @@ async function fetchBreakdown(conversationId = state.selectedSessionId) {
     });
     if (res && res.structuredContent) {
       state.data = res.structuredContent;
-      if (state.data.conversationId) {
-        state.selectedSessionId = state.data.conversationId;
-      }
+      if (state.data.conversationId) state.selectedSessionId = state.data.conversationId;
       state.error = state.data.ok ? null : state.data.error || '读取失败';
     }
   } catch (err) {
@@ -96,39 +105,128 @@ async function fetchBreakdown(conversationId = state.selectedSessionId) {
 }
 
 async function saveModelLimit(model, maxTokens) {
-  try {
-    await app.callServerTool({
-      name: 'app_save_model_limit',
-      arguments: { model, max_tokens: Number(maxTokens) },
-    });
-    state.editingLimit = false;
-    await fetchBreakdown(state.selectedSessionId);
-  } catch (err) {
-    state.error = err?.message || String(err);
-    render();
-  }
+  await app.callServerTool({ name: 'app_save_model_limit', arguments: { model, max_tokens: Number(maxTokens) } });
+  state.editingLimit = false;
+  await fetchBreakdown(state.selectedSessionId);
+}
+
+async function saveAccountBudget(period, budgetTokens) {
+  await app.callServerTool({ name: 'app_save_account_budget', arguments: { period, budget_tokens: Number(budgetTokens) } });
+  state.editingBudget = false;
+  await fetchBreakdown(state.selectedSessionId);
 }
 
 function toggleAutoRefresh() {
   state.autoRefresh = !state.autoRefresh;
-  if (state.timerId) {
-    clearInterval(state.timerId);
-    state.timerId = null;
-  }
+  clearInterval(state.timerId);
+  state.timerId = null;
   if (state.autoRefresh) {
     state.timerId = setInterval(() => {
-      if (!state.loading) fetchBreakdown(state.selectedSessionId);
+      if (!document.hidden && !state.loading) fetchBreakdown(state.selectedSessionId);
     }, 4000);
   }
   render();
 }
 
+function renderAccountUsage(data) {
+  const acct = data.accountUsage;
+  if (!acct?.periods) return '';
+  const p = acct.periods[state.acctPeriod] || acct.periods.today;
+  const periodLabels = [
+    ['h5', '近5h'],
+    ['today', '今日'],
+    ['week', '本周'],
+    ['month', '本月'],
+    ['all', '累计'],
+  ];
+  const hasBudget = state.acctPeriod !== 'all' && p.budgetTokens > 0;
+  const pct = Math.min(100, p.budgetPct || 0);
+
+  const budgetEditorHtml = state.editingBudget && state.acctPeriod !== 'all'
+    ? `
+      <div class="inline-editor">
+        <span>设置「${periodLabels.find((x) => x[0] === state.acctPeriod)?.[1]}」Token 配额预警线：</span>
+        <input type="number" id="budgetInput" value="${p.budgetTokens}" min="10000" step="1000000" />
+        <button class="preset-btn" data-act="bpreset" data-val="50000000">50M</button>
+        <button class="preset-btn" data-act="bpreset" data-val="150000000">150M</button>
+        <button class="preset-btn" data-act="bpreset" data-val="500000000">500M</button>
+        <button class="preset-btn" data-act="bpreset" data-val="1000000000">1B</button>
+        <button class="btn btn-sm" data-act="save-budget">保存</button>
+        <button class="btn btn-sm" data-act="cancel-budget">取消</button>
+      </div>
+    `
+    : '';
+
+  const modelsHtml = state.showAcctModels && (p.byModel || []).length
+    ? `
+      <div class="acct-models">
+        ${p.byModel.map((m) => `
+          <div class="acct-m-row">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.model)}</span>
+            <span style="white-space:nowrap;color:var(--text-muted)">${fmtTok(m.totalTokens)} (${m.sharePct}%) · ¥${m.estCostCny}</span>
+          </div>
+        `).join('')}
+      </div>
+    `
+    : '';
+
+  return `
+    <div class="card acct-card">
+      <div class="card-head">
+        <div class="card-title" title="基于本机全部 ${acct.totalSessionsScanned} 个 Antigravity 会话日志实时汇总（Antigravity 暂未开放官方服务端订阅配额 API，可点击配额自定义预警上限）">
+          <span>👤 当前账号 Token Usage</span>
+          <span style="font-size:10.5px;color:var(--text-dim);font-weight:500">(${acct.totalSessionsScanned} 会话)</span>
+        </div>
+        <div class="seg">
+          ${periodLabels.map(([k, l]) => `<button class="${state.acctPeriod === k ? 'active' : ''}" data-act="acct-period" data-val="${k}">${l}</button>`).join('')}
+        </div>
+      </div>
+
+      <div class="acct-bar-row">
+        <div style="display:flex;align-items:baseline;gap:6px;flex-wrap:wrap">
+          <span class="acct-big" title="${fmtExact(p.totalTokens)} tokens">${esc(fmtTok(p.totalTokens))}</span>
+          ${hasBudget ? `<span class="hero-slash">/</span><button class="limit-btn" data-act="edit-budget" title="点击修改该周期配额预警上限">${esc(fmtTok(p.budgetTokens))} ✎</button>` : '<span class="hero-slash">总累计</span>'}
+        </div>
+        <div style="display:flex;align-items:center;gap:6px">
+          ${hasBudget ? `<span class="badge ${usageBadgeClass(p.budgetPct)}">${p.budgetPct}%</span>` : ''}
+          <button class="btn btn-sm" data-act="toggle-acct-models">${state.showAcctModels ? '收起模型 ▴' : '按模型 ▾'}</button>
+        </div>
+      </div>
+
+      ${hasBudget ? `<div class="acct-track"><div class="acct-fill" style="width:${pct}%;background:${barColor(p.budgetPct)}"></div></div>` : ''}
+      ${budgetEditorHtml}
+
+      <div class="acct-grid">
+        <div class="acct-kpi">
+          <div class="acct-kpi-k">入 / 缓 / 出</div>
+          <div class="acct-kpi-v">${fmtTok(p.inputTokens)} / ${fmtTok(p.cacheReadTokens)}</div>
+          <div class="acct-kpi-s">输出 ${fmtTok(p.outputTokens)}</div>
+        </div>
+        <div class="acct-kpi">
+          <div class="acct-kpi-k">活跃会话 / 轮次</div>
+          <div class="acct-kpi-v">${p.sessions} / ${p.turns}</div>
+          <div class="acct-kpi-s">工具调用 ${p.toolCalls} 次</div>
+        </div>
+        <div class="acct-kpi">
+          <div class="acct-kpi-k">账号缓存命中</div>
+          <div class="acct-kpi-v">${p.cacheHitRate}%</div>
+          <div class="acct-kpi-s">缓存已省 ¥${p.cacheSavedCny}</div>
+        </div>
+        <div class="acct-kpi">
+          <div class="acct-kpi-k">预估费用</div>
+          <div class="acct-kpi-v">¥${p.estCostCny}</div>
+          <div class="acct-kpi-s">$${p.estCostUsd}</div>
+        </div>
+      </div>
+      ${modelsHtml}
+    </div>
+  `;
+}
+
 function renderTimelineSvg(timeline, maxContextTokens) {
-  if (!timeline || timeline.length === 0) {
-    return '<div class="empty">暂无轮次记录</div>';
-  }
+  if (!timeline || timeline.length === 0) return '<div class="empty">暂无轮次记录</div>';
   const width = 560;
-  const height = 180;
+  const height = 175;
   const padL = 46;
   const padR = 12;
   const padT = 14;
@@ -138,19 +236,14 @@ function renderTimelineSvg(timeline, maxContextTokens) {
 
   const maxData = Math.max(...timeline.map((t) => t.totalContextTokens), 1000);
   const yMax = Math.max(maxData * 1.15, 1000);
-
-  const xAt = (i) =>
-    timeline.length === 1 ? padL + plotW / 2 : padL + (i / (timeline.length - 1)) * plotW;
+  const xAt = (i) => (timeline.length === 1 ? padL + plotW / 2 : padL + (i / (timeline.length - 1)) * plotW);
   const yAt = (v) => padT + plotH - (Math.min(v, yMax) / yMax) * plotH;
 
   const totalPts = timeline.map((t, i) => `${xAt(i).toFixed(1)},${yAt(t.totalContextTokens).toFixed(1)}`).join(' ');
   const cachePts = timeline.map((t, i) => `${xAt(i).toFixed(1)},${yAt(t.cacheReadTokens).toFixed(1)}`).join(' ');
-
   const areaPath =
     timeline.length > 1
-      ? `M ${xAt(0).toFixed(1)},${(padT + plotH).toFixed(1)} L ${timeline
-          .map((t, i) => `${xAt(i).toFixed(1)},${yAt(t.totalContextTokens).toFixed(1)}`)
-          .join(' L ')} L ${xAt(timeline.length - 1).toFixed(1)},${(padT + plotH).toFixed(1)} Z`
+      ? `M ${xAt(0).toFixed(1)},${(padT + plotH).toFixed(1)} L ${timeline.map((t, i) => `${xAt(i).toFixed(1)},${yAt(t.totalContextTokens).toFixed(1)}`).join(' L ')} L ${xAt(timeline.length - 1).toFixed(1)},${(padT + plotH).toFixed(1)} Z`
       : '';
 
   const yTicks = [0, 0.5, 1].map((ratio) => {
@@ -166,10 +259,7 @@ function renderTimelineSvg(timeline, maxContextTokens) {
     .map((t, i) => {
       if (!t.isCompaction) return '';
       const x = xAt(i).toFixed(1);
-      return `
-        <line x1="${x}" y1="${padT}" x2="${x}" y2="${padT + plotH}" stroke="#ec4899" stroke-width="1.5" stroke-dasharray="4 3" />
-        <text x="${Number(x) + 3}" y="${padT + 10}" fill="#ec4899" font-size="9.5" font-weight="600">/compact</text>
-      `;
+      return `<line x1="${x}" y1="${padT}" x2="${x}" y2="${padT + plotH}" stroke="#ec4899" stroke-width="1.5" stroke-dasharray="4 3" /><text x="${Number(x) + 3}" y="${padT + 10}" fill="#ec4899" font-size="9.5" font-weight="600">/compact</text>`;
     })
     .join('');
 
@@ -178,7 +268,7 @@ function renderTimelineSvg(timeline, maxContextTokens) {
       const cx = xAt(i).toFixed(1);
       const cy = yAt(t.totalContextTokens).toFixed(1);
       const fill = t.isCompaction ? '#ec4899' : '#38bdf8';
-      return `<circle cx="${cx}" cy="${cy}" r="3" fill="${fill}"><title>Turn #${t.turn} (step ${t.stepIndex}): Total ${fmtExact(t.totalContextTokens)} | Cache ${fmtExact(t.cacheReadTokens)} | Out ${fmtExact(t.outputTokens)}</title></circle>`;
+      return `<circle cx="${cx}" cy="${cy}" r="3" fill="${fill}"><title>Turn #${t.turn} (step ${t.stepIndex}): Context ${fmtExact(t.totalContextTokens)} | Cache ${fmtExact(t.cacheReadTokens)} | Out ${fmtExact(t.outputTokens)} | Tools: ${t.toolCallCount}</title></circle>`;
     })
     .join('');
 
@@ -186,8 +276,8 @@ function renderTimelineSvg(timeline, maxContextTokens) {
     <div class="chart-box">
       <div class="chart-legend">
         <span class="legend-item"><span class="legend-line" style="background:#38bdf8"></span>总上下文 (Input + Cache)</span>
-        <span class="legend-item"><span class="legend-line" style="background:#10b981"></span>缓存命中 (Cache Read)</span>
-        <span class="legend-item"><span class="legend-line" style="background:#ec4899"></span>上下文压缩 (Checkpoint)</span>
+        <span class="legend-item"><span class="legend-line" style="background:#10b981"></span>缓存命中</span>
+        <span class="legend-item"><span class="legend-line" style="background:#ec4899"></span>/compact 压缩点</span>
       </div>
       <svg viewBox="0 0 ${width} ${height}" width="100%" style="display:block;overflow:visible">
         ${yTicks.join('')}
@@ -197,7 +287,7 @@ function renderTimelineSvg(timeline, maxContextTokens) {
         ${compactionLines}
         ${dots}
         <text x="${padL}" y="${height - 5}" fill="var(--text-dim)" font-size="10">Turn 1</text>
-        <text x="${width - padR}" y="${height - 5}" text-anchor="end" fill="var(--text-dim)" font-size="10">Turn ${timeline.length} (Max Window: ${esc(fmtTok(maxContextTokens))})</text>
+        <text x="${width - padR}" y="${height - 5}" text-anchor="end" fill="var(--text-dim)" font-size="10">Turn ${timeline.length} (Max: ${esc(fmtTok(maxContextTokens))})</text>
       </svg>
     </div>
   `;
@@ -216,7 +306,7 @@ function renderTabBody(data) {
       .map((c) => {
         const baselineExtra =
           c.key === 'system_baseline' && hintParts.length
-            ? `<div class="hint-note">固定底座包含内置 System Prompt + 工具 Schema + ${esc(hintParts.join(' · '))}</div>`
+            ? `<div class="hint-note">固定底座含内置 System Prompt + 工具 Schema + ${esc(hintParts.join(' · '))}</div>`
             : '';
         return `
           <div class="cat-row">
@@ -225,14 +315,9 @@ function renderTabBody(data) {
                 <span class="swatch" style="background:${esc(c.color)}"></span>
                 <span class="cat-title" title="${esc(c.label)}">${esc(c.label)}</span>
               </div>
-              <div class="cat-metrics">
-                ${esc(fmtTok(c.tokens))}
-                <span>${c.shareOfContextPct}% · ${c.count}项</span>
-              </div>
+              <div class="cat-metrics">${esc(fmtTok(c.tokens))}<span>${c.shareOfContextPct}% · ${c.count}项</span></div>
             </div>
-            <div class="mini-track">
-              <div class="mini-fill" style="width:${Math.max(1, Math.min(100, c.shareOfContextPct))}%;background:${esc(c.color)}"></div>
-            </div>
+            <div class="mini-track"><div class="mini-fill" style="width:${Math.max(1, Math.min(100, c.shareOfContextPct))}%;background:${esc(c.color)}"></div></div>
             ${baselineExtra}
           </div>
         `;
@@ -242,65 +327,81 @@ function renderTabBody(data) {
   }
 
   if (state.activeTab === 'tools') {
-    const tools = data.byTool || [];
-    if (!tools.length) {
-      return '<div class="empty">当前上下文窗口中暂无工具调用</div>';
-    }
-    const maxTok = Math.max(...tools.map((t) => t.tokens), 1);
+    const rawTools = data.byTool || [];
+    const ts = data.summary.turnStats || {};
+    if (!rawTools.length) return '<div class="empty">本会话暂无工具调用记录</div>';
+
+    const byCalls = state.toolSortMode === 'calls';
+    const tools = [...rawTools].sort((a, b) => (byCalls ? b.calls - a.calls || b.tokens - a.tokens : b.tokens - a.tokens || b.calls - a.calls));
+    const maxVal = Math.max(...tools.map((t) => (byCalls ? t.calls : t.tokens)), 1);
+
+    const distSegs = tools
+      .filter((t) => (byCalls ? t.callSharePct : t.tokenShareOfToolsPct) > 0)
+      .map((t) => {
+        const pct = byCalls ? t.callSharePct : t.tokenShareOfToolsPct;
+        return `<div class="stacked-seg" style="width:${pct}%;background:${esc(t.color)}" title="${esc(t.name)}: ${t.calls} 次 (${t.callSharePct}%) · ${fmtTok(t.tokens)} tok (${t.shareOfContextPct}%)"></div>`;
+      })
+      .join('');
+
     const rows = tools
       .map((t) => {
-        const w = Math.max(2, Math.round((t.tokens / maxTok) * 100));
+        const val = byCalls ? t.calls : t.tokens;
+        const w = Math.max(2, Math.round((val / maxVal) * 100));
         return `
           <div class="cat-row">
             <div class="cat-head">
               <div class="cat-name">
-                <span class="swatch" style="background:#0ea5e9"></span>
+                <span class="swatch" style="background:${esc(t.color)}"></span>
                 <span class="cat-title" style="font-family:var(--mono)">${esc(t.name)}</span>
+                ${t.errors > 0 ? `<span class="err-pill">报错×${t.errors}</span>` : ''}
               </div>
               <div class="cat-metrics">
-                ${esc(fmtTok(t.tokens))}
-                <span>${t.shareOfContextPct}% · ${t.calls}次</span>
+                ${byCalls ? `${t.calls} 次<span>${t.callSharePct}% · ${fmtTok(t.tokens)} tok</span>` : `${fmtTok(t.tokens)}<span>${t.shareOfContextPct}% · ${t.calls} 次</span>`}
               </div>
             </div>
-            <div class="mini-track">
-              <div class="mini-fill" style="width:${w}%;background:#0ea5e9"></div>
-            </div>
+            <div class="mini-track"><div class="mini-fill" style="width:${w}%;background:${esc(t.color)}"></div></div>
+            <div class="hint-note" style="font-family:var(--mono)">触发轮次 ${t.turnsUsed} · 窗口均耗 ${fmtTok(t.avgTokensPerCall)}/次 · 输出 ${fmtTok(t.resultTokens)} / 入参 ${fmtTok(t.callTokens)}</div>
           </div>
         `;
       })
       .join('');
-    return `<div class="list">${rows}</div>`;
+
+    return `
+      <div class="tool-summary-bar">
+        <span>Tool Call 轮次 <b>${ts.toolCallTurns}</b> · 总调用 <b>${ts.totalToolCalls}</b> 次 · 均并行 <b>${ts.avgToolsPerCallTurn}</b> (峰值 ${ts.maxParallelTools})</span>
+        <div class="seg">
+          <button class="${byCalls ? 'active' : ''}" data-act="tool-sort" data-val="calls">按调用次数</button>
+          <button class="${!byCalls ? 'active' : ''}" data-act="tool-sort" data-val="tokens">按 Token 占用</button>
+        </div>
+      </div>
+      <div class="stacked-track" style="height:10px">${distSegs}</div>
+      <div class="list">${rows}</div>
+    `;
   }
 
   if (state.activeTab === 'items') {
     const items = data.topItems || [];
-    if (!items.length) {
-      return '<div class="empty">当前上下文窗口中暂无步骤记录</div>';
-    }
-    const rows = items
+    if (!items.length) return '<div class="empty">当前上下文窗口中暂无步骤记录</div>';
+    return `<div class="list">${items
       .map((it, idx) => {
         const key = `${it.stepIndex}-${idx}`;
         const isOpen = state.expandedSteps.has(key);
         const color = CAT_COLORS[it.category] || '#64748b';
         return `
-          <div class="item-row ${isOpen ? 'open' : ''}" data-item-key="${esc(key)}">
+          <div class="item-row ${isOpen ? 'open' : ''}" data-act="toggle-item" data-key="${esc(key)}">
             <div class="item-top">
               <div class="item-left">
                 <span class="swatch" style="background:${color}"></span>
                 <span class="step-pill">#${it.stepIndex}</span>
                 <span class="item-label" title="${esc(it.label)}">${esc(it.label)}</span>
               </div>
-              <div class="cat-metrics">
-                ${esc(fmtTok(it.tokens))}
-                <span>${it.shareOfContextPct}%</span>
-              </div>
+              <div class="cat-metrics">${esc(fmtTok(it.tokens))}<span>${it.shareOfContextPct}%</span></div>
             </div>
-            <div class="item-preview">${esc(it.preview || '(无文本预览)')}\n\n[字符数: ${fmtExact(it.chars)} · 校准后约 ${fmtExact(it.tokens)} tokens]</div>
+            <div class="item-preview">${esc(it.preview || '(无文本预览)')}\n\n[字符数: ${fmtExact(it.chars)} · 校准约 ${fmtExact(it.tokens)} tokens]</div>
           </div>
         `;
       })
-      .join('');
-    return `<div class="list">${rows}</div>`;
+      .join('')}</div>`;
   }
 
   return renderTimelineSvg(data.timeline, data.summary.maxContextTokens);
@@ -312,7 +413,7 @@ function render() {
 
   const data = state.data;
   if (!data) {
-    root.innerHTML = `<div class="empty">${state.error ? esc(state.error) : '正在加载当前会话的上下文占用…'}</div>`;
+    root.innerHTML = `<div class="empty">${state.error ? esc(state.error) : '正在加载会话与账号上下文数据…'}</div>`;
     return;
   }
 
@@ -321,7 +422,7 @@ function render() {
     .map((s) => {
       const selected = s.id === data.conversationId ? 'selected' : '';
       const activeMark = s.isActive ? '● ' : '';
-      const shortTitle = s.title.length > 36 ? s.title.slice(0, 36) + '…' : s.title;
+      const shortTitle = s.title.length > 34 ? s.title.slice(0, 34) + '…' : s.title;
       return `<option value="${esc(s.id)}" ${selected}>${activeMark}${esc(shortTitle)} (${fmtTok(s.currentContextTokens)} · ${s.usagePct}%)</option>`;
     })
     .join('');
@@ -330,18 +431,19 @@ function render() {
     root.innerHTML = `
       <div class="topbar">
         <select class="session-select" id="sessionSelect">${optionsHtml}</select>
-        <button class="btn" id="refreshBtn">刷新</button>
+        <button class="btn" data-act="refresh">↻ 刷新</button>
       </div>
+      ${renderAccountUsage(data)}
       <div class="card"><div class="empty">${esc(data.error || '无法读取会话日志')}</div></div>
     `;
-    bindEvents();
     return;
   }
 
   const s = data.summary;
+  const ts = s.turnStats || {};
   const cats = data.categories || [];
+  const toolTurnRatio = ts.modelTurns > 0 ? Math.round((ts.toolCallTurns / ts.modelTurns) * 100) : 0;
 
-  // Stacked segments
   const totalDenominator =
     state.barMode === 'window'
       ? Math.max(s.maxContextTokens, s.currentContextTokens, 1)
@@ -357,15 +459,15 @@ function render() {
 
   const limitEditorHtml = state.editingLimit
     ? `
-      <div class="limit-editor">
+      <div class="inline-editor">
         <span>设置 <code>${esc(data.model)}</code> 窗口上限：</span>
         <input type="number" id="limitInput" value="${s.maxContextTokens}" min="4096" step="1000" />
-        <button class="preset-btn" data-preset="128000">128K</button>
-        <button class="preset-btn" data-preset="200000">200K</button>
-        <button class="preset-btn" data-preset="1000000">1M</button>
-        <button class="preset-btn" data-preset="2000000">2M</button>
-        <button class="btn" id="saveLimitBtn">保存</button>
-        <button class="btn" id="cancelLimitBtn">取消</button>
+        <button class="preset-btn" data-act="lpreset" data-val="128000">128K</button>
+        <button class="preset-btn" data-act="lpreset" data-val="200000">200K</button>
+        <button class="preset-btn" data-act="lpreset" data-val="1000000">1M</button>
+        <button class="preset-btn" data-act="lpreset" data-val="2000000">2M</button>
+        <button class="btn btn-sm" data-act="save-limit">保存</button>
+        <button class="btn btn-sm" data-act="cancel-limit">取消</button>
       </div>
     `
     : '';
@@ -375,20 +477,23 @@ function render() {
       <select class="session-select" id="sessionSelect" title="切换会话">
         ${optionsHtml || `<option value="${esc(data.conversationId)}">${esc(data.title)}</option>`}
       </select>
-      <button class="btn" id="refreshBtn" ${state.loading ? 'disabled' : ''}>${state.loading ? '刷新中…' : '↻ 刷新'}</button>
-      <button class="btn ${state.autoRefresh ? 'active' : ''}" id="autoBtn" title="每 4 秒自动刷新">
+      <button class="btn" data-act="refresh" ${state.loading ? 'disabled' : ''}>${state.loading ? '…' : '↻ 刷新'}</button>
+      <button class="btn ${state.autoRefresh ? 'active' : ''}" data-act="auto" title="每 4 秒自动刷新（切后台自动暂停）">
         <span class="dot-live"></span>实时
       </button>
+      ${typeof data.computeMs === 'number' ? `<span class="perf-pill" title="服务端本次分析计算耗时">${data.computeMs}ms</span>` : ''}
     </div>
+
+    ${renderAccountUsage(data)}
 
     <div class="card">
       <div class="hero-top">
         <div class="hero-nums">
           <span class="hero-primary" title="${fmtExact(s.currentContextTokens)} tokens">${esc(fmtTok(s.currentContextTokens))}</span>
           <span class="hero-slash">/</span>
-          <button class="limit-btn" id="editLimitBtn" title="点击修改该模型的上下文窗口上限">${esc(fmtTok(s.maxContextTokens))} ✎</button>
+          <button class="limit-btn" data-act="edit-limit" title="点击修改该模型的上下文窗口上限">${esc(fmtTok(s.maxContextTokens))} ✎</button>
         </div>
-        <span class="badge ${usageBadgeClass(s.usagePct)}">${s.usagePct}% 已用</span>
+        <span class="badge ${usageBadgeClass(s.usagePct)}">${s.usagePct}% 上下文</span>
       </div>
 
       <div class="meta-row">
@@ -405,153 +510,132 @@ function render() {
       ${limitEditorHtml}
 
       <div class="bar-header">
-        <span>上下文构成分布</span>
-        <div class="mode-switch">
-          <button class="${state.barMode === 'context' ? 'active' : ''}" data-barmode="context">占当前</button>
-          <button class="${state.barMode === 'window' ? 'active' : ''}" data-barmode="window">占总窗口</button>
+        <span>当前窗口构成分布</span>
+        <div class="seg">
+          <button class="${state.barMode === 'context' ? 'active' : ''}" data-act="barmode" data-val="context">占当前</button>
+          <button class="${state.barMode === 'window' ? 'active' : ''}" data-act="barmode" data-val="window">占总窗口</button>
         </div>
       </div>
       <div class="stacked-track">${stackedSegs}</div>
 
+      <div class="live-total-box">
+        <div class="live-total-main">
+          <span style="font-size:11.5px;color:var(--text-muted);font-weight:600">本次对话实时总量</span>
+          <span class="live-total-val" title="${fmtExact(s.sessionTotalTokens)} tokens">${esc(fmtTok(s.sessionTotalTokens))}</span>
+          <span class="badge badge-neutral">≈ ¥${s.sessionEstCostCny}</span>
+        </div>
+        <div class="live-total-parts">
+          <span>入 ${fmtTok(s.cumulativeUncachedInputTokens)}</span>
+          <span>缓 ${fmtTok(s.cumulativeCacheReadTokens)} (${s.sessionCacheHitRate}%)</span>
+          <span>出 ${fmtTok(s.cumulativeOutputTokens)}</span>
+          <span style="color:#34d399">省 ¥${s.sessionCacheSavedCny}</span>
+        </div>
+      </div>
+
       <div class="kpi-grid">
         <div class="kpi">
-          <div class="kpi-label">缓存命中率</div>
+          <div class="kpi-label">人对话轮次</div>
+          <div class="kpi-val">${ts.userTurns} <span style="font-size:11px;font-weight:500;color:var(--text-muted)">轮</span></div>
+          <div class="kpi-sub">均 ${ts.avgModelTurnsPerUser} 次模型响应/问</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">模型回复轮次</div>
+          <div class="kpi-val">${ts.modelTurns} <span style="font-size:11px;font-weight:500;color:var(--text-muted)">轮</span></div>
+          <div class="kpi-sub">文本 ${ts.textReplyTurns} · 纯工具 ${ts.toolOnlyTurns}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Tool Call 轮次</div>
+          <div class="kpi-val">${ts.toolCallTurns} <span style="font-size:11px;font-weight:500;color:var(--text-muted)">轮</span></div>
+          <div class="kpi-sub">占模型调用 ${toolTurnRatio}%</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Tool 调用总次</div>
+          <div class="kpi-val">${ts.totalToolCalls} <span style="font-size:11px;font-weight:500;color:var(--text-muted)">次</span></div>
+          <div class="kpi-sub">均 ${ts.avgToolsPerCallTurn}/轮 · 峰值 ${ts.maxParallelTools}${ts.toolErrorCount ? ` · 错${ts.toolErrorCount}` : ''}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">本轮缓存命中</div>
           <div class="kpi-val">${s.cacheHitRate}%</div>
-          <div class="kpi-sub">Cache ${esc(fmtTok(s.cacheReadTokens))}</div>
+          <div class="kpi-sub">Cache ${fmtTok(s.cacheReadTokens)}</div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">新增未缓存</div>
-          <div class="kpi-val">${esc(fmtTok(s.uncachedInputTokens))}</div>
-          <div class="kpi-sub">最近一轮 Input</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-label">模型输出</div>
-          <div class="kpi-val">${esc(fmtTok(s.lastOutputTokens))}</div>
-          <div class="kpi-sub">累计 ${esc(fmtTok(s.cumulativeOutputTokens))}</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-label">调用轮次</div>
+          <div class="kpi-label">当前窗口轮次</div>
           <div class="kpi-val">${s.activeWindowTurns}</div>
-          <div class="kpi-sub">${s.pendingDeltaTokens > 0 ? `待发送 +${fmtTok(s.pendingDeltaTokens)}` : `总计 ${s.totalTurns} 轮`}</div>
+          <div class="kpi-sub">${s.pendingDeltaTokens > 0 ? `待发 +${fmtTok(s.pendingDeltaTokens)}` : `总步骤 ${s.totalSteps}`}</div>
         </div>
       </div>
     </div>
 
     <div class="card">
       <div class="tabs">
-        <button class="tab ${state.activeTab === 'categories' ? 'active' : ''}" data-tab="categories">分类拆解</button>
-        <button class="tab ${state.activeTab === 'tools' ? 'active' : ''}" data-tab="tools">工具排行 (${(data.byTool || []).length})</button>
-        <button class="tab ${state.activeTab === 'items' ? 'active' : ''}" data-tab="items">最大步骤 (${(data.topItems || []).length})</button>
-        <button class="tab ${state.activeTab === 'timeline' ? 'active' : ''}" data-tab="timeline">增长曲线</button>
+        <button class="tab ${state.activeTab === 'categories' ? 'active' : ''}" data-act="tab" data-val="categories">分类拆解</button>
+        <button class="tab ${state.activeTab === 'tools' ? 'active' : ''}" data-act="tab" data-val="tools">工具分布 (${(data.byTool || []).length})</button>
+        <button class="tab ${state.activeTab === 'items' ? 'active' : ''}" data-act="tab" data-val="items">最大步骤 (${(data.topItems || []).length})</button>
+        <button class="tab ${state.activeTab === 'timeline' ? 'active' : ''}" data-act="tab" data-val="timeline">增长曲线</button>
       </div>
       ${renderTabBody(data)}
     </div>
 
     <div class="footer-note">
-      总占用与缓存命中来自官方模型日志真实计数 · 分项基于 ${data.isFullTranscript ? '完整轨迹' : '精简轨迹'} 按每轮真实增量校准
+      会话窗口与账号 Token 用量均来自本机官方日志真实计数（多级增量缓存，零卡顿）· Antigravity 暂未向插件开放服务端订阅配额 API，账号进度条支持自定义预警上限
     </div>
   `;
-
-  bindEvents();
 }
 
-function bindEvents() {
-  const select = document.getElementById('sessionSelect');
-  if (select) {
-    select.addEventListener('change', (e) => {
-      state.selectedSessionId = e.target.value;
-      state.expandedSteps.clear();
-      fetchBreakdown(state.selectedSessionId);
-    });
+// Single delegated click & change listeners (zero listener churn!)
+document.getElementById('root').addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const act = el.getAttribute('data-act');
+
+  if (act === 'refresh') fetchBreakdown(state.selectedSessionId);
+  else if (act === 'auto') toggleAutoRefresh();
+  else if (act === 'acct-period') { state.acctPeriod = el.getAttribute('data-val'); state.editingBudget = false; render(); }
+  else if (act === 'toggle-acct-models') { state.showAcctModels = !state.showAcctModels; render(); }
+  else if (act === 'edit-budget') { state.editingBudget = !state.editingBudget; render(); }
+  else if (act === 'cancel-budget') { state.editingBudget = false; render(); }
+  else if (act === 'bpreset') { const inp = document.getElementById('budgetInput'); if (inp) inp.value = el.getAttribute('data-val'); }
+  else if (act === 'save-budget') { const inp = document.getElementById('budgetInput'); if (inp?.value) saveAccountBudget(state.acctPeriod, inp.value); }
+  else if (act === 'edit-limit') { state.editingLimit = !state.editingLimit; render(); }
+  else if (act === 'cancel-limit') { state.editingLimit = false; render(); }
+  else if (act === 'lpreset') { const inp = document.getElementById('limitInput'); if (inp) inp.value = el.getAttribute('data-val'); }
+  else if (act === 'save-limit') { const inp = document.getElementById('limitInput'); if (inp?.value && state.data) saveModelLimit(state.data.model, inp.value); }
+  else if (act === 'barmode') { state.barMode = el.getAttribute('data-val'); render(); }
+  else if (act === 'tab') { state.activeTab = el.getAttribute('data-val'); render(); }
+  else if (act === 'tool-sort') { state.toolSortMode = el.getAttribute('data-val'); render(); }
+  else if (act === 'toggle-item') {
+    const key = el.getAttribute('data-key');
+    if (state.expandedSteps.has(key)) state.expandedSteps.delete(key);
+    else state.expandedSteps.add(key);
+    el.classList.toggle('open');
   }
+});
 
-  const refreshBtn = document.getElementById('refreshBtn');
-  if (refreshBtn) {
-    refreshBtn.addEventListener('click', () => fetchBreakdown(state.selectedSessionId));
+document.getElementById('root').addEventListener('change', (e) => {
+  if (e.target.id === 'sessionSelect') {
+    state.selectedSessionId = e.target.value;
+    state.expandedSteps.clear();
+    fetchBreakdown(state.selectedSessionId);
   }
-
-  const autoBtn = document.getElementById('autoBtn');
-  if (autoBtn) {
-    autoBtn.addEventListener('click', toggleAutoRefresh);
-  }
-
-  const editLimitBtn = document.getElementById('editLimitBtn');
-  if (editLimitBtn) {
-    editLimitBtn.addEventListener('click', () => {
-      state.editingLimit = !state.editingLimit;
-      render();
-    });
-  }
-
-  const cancelLimitBtn = document.getElementById('cancelLimitBtn');
-  if (cancelLimitBtn) {
-    cancelLimitBtn.addEventListener('click', () => {
-      state.editingLimit = false;
-      render();
-    });
-  }
-
-  const saveLimitBtn = document.getElementById('saveLimitBtn');
-  if (saveLimitBtn && state.data) {
-    saveLimitBtn.addEventListener('click', () => {
-      const input = document.getElementById('limitInput');
-      if (input && input.value) {
-        saveModelLimit(state.data.model, input.value);
-      }
-    });
-  }
-
-  document.querySelectorAll('[data-preset]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const input = document.getElementById('limitInput');
-      if (input) input.value = btn.getAttribute('data-preset');
-    });
-  });
-
-  document.querySelectorAll('[data-barmode]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.barMode = btn.getAttribute('data-barmode');
-      render();
-    });
-  });
-
-  document.querySelectorAll('[data-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.activeTab = btn.getAttribute('data-tab');
-      render();
-    });
-  });
-
-  document.querySelectorAll('[data-item-key]').forEach((el) => {
-    el.addEventListener('click', () => {
-      const key = el.getAttribute('data-item-key');
-      if (state.expandedSteps.has(key)) state.expandedSteps.delete(key);
-      else state.expandedSteps.add(key);
-      el.classList.toggle('open');
-    });
-  });
-}
+});
 
 let hostDelivered = false;
 let fallbackTimer = null;
 
-// Register handlers BEFORE connect() so no initial notification is missed.
 app.ontoolinput = () => {
   hostDelivered = true;
-  if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
+  clearTimeout(fallbackTimer);
   state.loading = true;
   render();
 };
 
 app.ontoolresult = (result) => {
   hostDelivered = true;
-  if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
+  clearTimeout(fallbackTimer);
   state.loading = false;
-  if (result && result.structuredContent) {
+  if (result?.structuredContent) {
     state.data = result.structuredContent;
-    if (state.data.conversationId) {
-      state.selectedSessionId = state.data.conversationId;
-    }
+    if (state.data.conversationId) state.selectedSessionId = state.data.conversationId;
     state.error = state.data.ok ? null : state.data.error || null;
   }
   render();
@@ -577,10 +661,10 @@ async function init() {
     if (!state.data && !hostDelivered) {
       fallbackTimer = setTimeout(() => {
         if (!state.data && !hostDelivered) fetchBreakdown(null);
-      }, 450);
+      }, 350);
     }
   } catch (err) {
-    state.error = `初始化失败: ${err?.message || String(err)}`;
+    state.error = `初始化失败: ${err?.message || err}`;
     render();
   }
 }
