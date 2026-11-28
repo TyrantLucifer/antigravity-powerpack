@@ -12,7 +12,10 @@ export const DEFAULT_CONFIG = {
     idleThresholdSec: 60,
     alwaysNotifyOnError: true,
     ignoreUserCanceled: true,
-    maxReplyChars: 2400,
+    autoChunk: true,
+    chunkMaxChars: 2800,
+    maxChunks: 8,
+    maxReplyChars: 2800,
     includeUserPrompt: true,
   },
   channels: {
@@ -21,6 +24,8 @@ export const DEFAULT_CONFIG = {
       webhookUrl: '',
       secret: '',
       atAll: false,
+      showRemoteControlBtn: true,
+      remoteControlInstanceId: '',
     },
     bark: {
       enabled: false,
@@ -90,7 +95,6 @@ export function appendHistory(dataDir, entry) {
     fs.mkdirSync(dataDir, { recursive: true });
     const file = historyPath(dataDir);
     fs.appendFileSync(file, JSON.stringify({ at: new Date().toISOString(), ...entry }) + '\n');
-    // Compact log if it exceeds 200 lines
     const lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
     if (lines.length > 200) {
       fs.writeFileSync(file, lines.slice(-120).join('\n') + '\n');
@@ -148,7 +152,6 @@ export function detectScreenState() {
       timeout: 800,
       stdio: ['ignore', 'pipe', 'ignore'],
     });
-    // IODisplayWrangler CurrentPowerState: 4 = awake/on, < 4 = dimmed/asleep/off
     const m = pm.match(/IODisplayWrangler\s+(\d+)/);
     if (m && Number(m[1]) < 4) displayAsleep = true;
   } catch {}
@@ -177,7 +180,7 @@ function fmtDuration(sec) {
 }
 
 /**
- * Extract the latest turn's prompt, reply, duration, tool calls, and token usage from transcript.jsonl.
+ * Extract the latest turn's prompt, full reply, duration, tool calls, and token usage from transcript_full.jsonl.
  */
 export function extractLatestTurnFromTranscript(transcriptPath, conversationId = '') {
   const candidates = [];
@@ -213,7 +216,6 @@ export function extractLatestTurnFromTranscript(transcriptPath, conversationId =
   }
   if (!steps.length) return null;
 
-  // Walk back to the last USER_INPUT to scope this task turn
   let lastUserIdx = -1;
   for (let i = steps.length - 1; i >= 0; i--) {
     if (steps[i].type === 'USER_INPUT') {
@@ -273,7 +275,331 @@ export function computeFeishuSign(timestampSec, secret) {
   return crypto.createHmac('sha256', stringToSign).update('').digest('base64');
 }
 
-export function buildFeishuCardPayload(notification, feishuCfg) {
+/* ---------------- Markdown Parsing, Smart Chunking & Feishu Card 2.0 Conversion ---------------- */
+
+const TABLE_SEP_RE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/;
+
+function splitTableRow(line) {
+  let s = line.trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  if (s.endsWith('|')) s = s.slice(0, -1);
+  return s.split('|').map((cell) => cell.trim());
+}
+
+/**
+ * Clean local file:// and customization:// links that phones cannot open into crisp inline code.
+ */
+export function normalizeMarkdownForFeishu(md) {
+  if (!md) return '';
+  return String(md)
+    .replace(/\r\n/g, '\n')
+    .replace(/\[([^\]]+)\]\((?:file|customization|conversation):\/\/[^)]+\)/g, '`$1`')
+    .trim();
+}
+
+/**
+ * Parse Markdown into atomic blocks: 'code' | 'table' | 'text'.
+ * Guarantees code fences are never mis-parsed as tables or split carelessly.
+ */
+export function parseMarkdownBlocks(md) {
+  const lines = normalizeMarkdownForFeishu(md).split('\n');
+  const blocks = [];
+  let textBuf = [];
+
+  const flushText = () => {
+    const joined = textBuf.join('\n').trim();
+    if (joined) blocks.push({ type: 'text', raw: joined });
+    textBuf = [];
+  };
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const fenceMatch = line.match(/^\s*(```+|~~~+)(.*)$/);
+    if (fenceMatch) {
+      flushText();
+      const fence = fenceMatch[1];
+      const fenceChar = fence[0];
+      const lang = fenceMatch[2].trim();
+      const codeLines = [line];
+      i++;
+      while (i < lines.length) {
+        codeLines.push(lines[i]);
+        const closeRe = new RegExp(`^\\s*${fenceChar}{${fence.length},}\\s*$`);
+        if (closeRe.test(lines[i])) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      // Ensure fence is properly closed
+      const lastLine = codeLines[codeLines.length - 1] || '';
+      if (!new RegExp(`^\\s*${fenceChar}{${fence.length},}\\s*$`).test(lastLine)) {
+        codeLines.push(fence);
+      }
+      blocks.push({ type: 'code', fence, lang, raw: codeLines.join('\n') });
+      continue;
+    }
+
+    // Detect GFM Markdown table: header row + separator row
+    if (line.includes('|') && i + 1 < lines.length && TABLE_SEP_RE.test(lines[i + 1])) {
+      const headers = splitTableRow(line);
+      if (headers.length >= 2) {
+        flushText();
+        const sepLine = lines[i + 1];
+        const rawLines = [line, sepLine];
+        const rows = [];
+        i += 2;
+        while (i < lines.length && lines[i].trim() && lines[i].includes('|') && !/^\s*(```|~~~)/.test(lines[i])) {
+          rawLines.push(lines[i]);
+          rows.push(splitTableRow(lines[i]));
+          i++;
+        }
+        blocks.push({ type: 'table', headers, sepLine, rows, raw: rawLines.join('\n') });
+        continue;
+      }
+    }
+
+    textBuf.push(line);
+    i++;
+  }
+  flushText();
+  return blocks;
+}
+
+function splitOversizedText(text, maxChars) {
+  if (text.length <= maxChars) return [text];
+  const parts = [];
+  const paragraphs = text.split(/\n{2,}/);
+  let cur = '';
+  for (const para of paragraphs) {
+    if (!cur) {
+      if (para.length <= maxChars) {
+        cur = para;
+      } else {
+        // Split by single line
+        const lines = para.split('\n');
+        for (const ln of lines) {
+          if (cur && cur.length + 1 + ln.length > maxChars) {
+            parts.push(cur);
+            cur = '';
+          }
+          if (ln.length <= maxChars) {
+            cur = cur ? `${cur}\n${ln}` : ln;
+          } else {
+            if (cur) { parts.push(cur); cur = ''; }
+            for (let k = 0; k < ln.length; k += maxChars) {
+              parts.push(ln.slice(k, k + maxChars));
+            }
+          }
+        }
+      }
+    } else if (cur.length + 2 + para.length <= maxChars) {
+      cur = `${cur}\n\n${para}`;
+    } else {
+      parts.push(cur);
+      if (para.length <= maxChars) {
+        cur = para;
+      } else {
+        cur = '';
+        for (const sub of splitOversizedText(para, maxChars)) {
+          parts.push(sub);
+        }
+      }
+    }
+  }
+  if (cur) parts.push(cur);
+  return parts;
+}
+
+function splitOversizedCode(block, maxChars) {
+  if (block.raw.length <= maxChars) return [block.raw];
+  const openFence = `${block.fence}${block.lang || ''}`;
+  const closeFence = block.fence;
+  const overhead = openFence.length + closeFence.length + 4;
+  const innerBudget = Math.max(200, maxChars - overhead);
+  const allLines = block.raw.split('\n');
+  const innerLines = allLines.slice(1, allLines.length - 1);
+
+  const pieces = [];
+  let cur = [];
+  let curLen = 0;
+  for (const ln of innerLines) {
+    if (cur.length && curLen + ln.length + 1 > innerBudget) {
+      pieces.push(`${openFence}\n${cur.join('\n')}\n${closeFence}`);
+      cur = [];
+      curLen = 0;
+    }
+    cur.push(ln);
+    curLen += ln.length + 1;
+  }
+  if (cur.length) pieces.push(`${openFence}\n${cur.join('\n')}\n${closeFence}`);
+  return pieces.length ? pieces : [block.raw];
+}
+
+function splitOversizedTable(block, maxChars) {
+  if (block.raw.length <= maxChars) return [block.raw];
+  const headerLine = `| ${block.headers.join(' | ')} |`;
+  const sepLine = block.sepLine || `| ${block.headers.map(() => '---').join(' | ')} |`;
+  const prefix = `${headerLine}\n${sepLine}`;
+  const pieces = [];
+  let curRows = [];
+  let curLen = prefix.length;
+
+  for (const row of block.rows) {
+    const rowStr = `| ${row.join(' | ')} |`;
+    if (curRows.length && curLen + rowStr.length + 1 > maxChars) {
+      pieces.push(`${prefix}\n${curRows.join('\n')}`);
+      curRows = [];
+      curLen = prefix.length;
+    }
+    curRows.push(rowStr);
+    curLen += rowStr.length + 1;
+  }
+  if (curRows.length) pieces.push(`${prefix}\n${curRows.join('\n')}`);
+  return pieces.length ? pieces : [block.raw];
+}
+
+/**
+ * Split full Markdown cleanly into card-sized chunks without breaking code fences or tables.
+ */
+export function splitMarkdownIntoChunks(md, maxChars = 2800, maxChunks = 8) {
+  const clean = normalizeMarkdownForFeishu(md);
+  if (!clean) return ['（无文本回复）'];
+  const budget = Math.max(600, Math.min(6000, Number(maxChars) || 2800));
+  const limit = Math.max(1, Math.min(15, Number(maxChunks) || 8));
+
+  const blocks = parseMarkdownBlocks(clean);
+  const atomicPieces = [];
+  for (const b of blocks) {
+    if (b.raw.length <= budget) {
+      atomicPieces.push(b.raw);
+    } else if (b.type === 'code') {
+      atomicPieces.push(...splitOversizedCode(b, budget));
+    } else if (b.type === 'table') {
+      atomicPieces.push(...splitOversizedTable(b, budget));
+    } else {
+      atomicPieces.push(...splitOversizedText(b.raw, budget));
+    }
+  }
+
+  const chunks = [];
+  let cur = '';
+  for (const piece of atomicPieces) {
+    if (!cur) {
+      cur = piece;
+    } else if (cur.length + 2 + piece.length <= budget) {
+      cur = `${cur}\n\n${piece}`;
+    } else {
+      chunks.push(cur);
+      cur = piece;
+    }
+  }
+  if (cur) chunks.push(cur);
+
+  if (chunks.length > limit) {
+    const kept = chunks.slice(0, limit);
+    const omitted = chunks.length - limit;
+    kept[kept.length - 1] += `\n\n> ⚠️ 回复过长（共 ${chunks.length} 段），已按上限推送前 ${limit} 段，省略最后 ${omitted} 段，完整内容请点击下方按钮或回到 Antigravity 查看。`;
+    return kept;
+  }
+  return chunks;
+}
+
+/**
+ * Convert a Markdown chunk into Feishu Card JSON 2.0 body.elements:
+ * - Standard Markdown (headings, fenced code blocks, lists, quotes, bold/links) -> tag: "markdown"
+ * - GFM pipe tables -> native Schema 2.0 tag: "table" (data_type: "lark_md")
+ */
+export function markdownToFeishu2Elements(chunkMd) {
+  const blocks = parseMarkdownBlocks(chunkMd);
+  const elements = [];
+  let mdBuf = [];
+  let tableCount = 0;
+
+  const flushMd = () => {
+    const content = mdBuf.join('\n\n').trim();
+    if (content) elements.push({ tag: 'markdown', content });
+    mdBuf = [];
+  };
+
+  for (const b of blocks) {
+    if (b.type === 'table' && tableCount < 5 && b.headers.length >= 2 && b.rows.length >= 1) {
+      flushMd();
+      tableCount++;
+      const colCount = Math.min(6, b.headers.length);
+      const columns = [];
+      for (let c = 0; c < colCount; c++) {
+        columns.push({
+          name: `c${c}`,
+          display_name: (b.headers[c] || `列${c + 1}`).replace(/[*`]/g, '').slice(0, 40),
+          data_type: 'lark_md',
+          width: 'auto',
+          horizontal_align: 'left',
+        });
+      }
+      const rows = b.rows.slice(0, 30).map((r) => {
+        const obj = {};
+        for (let c = 0; c < colCount; c++) {
+          let val = r[c] ?? '';
+          if (c === colCount - 1 && r.length > colCount) {
+            val = [val, ...r.slice(colCount)].filter(Boolean).join(' · ');
+          }
+          obj[`c${c}`] = String(val).replace(/\n+/g, ' ').slice(0, 300);
+        }
+        return obj;
+      });
+      elements.push({
+        tag: 'table',
+        page_size: Math.min(10, Math.max(1, rows.length)),
+        row_height: 'low',
+        header_style: {
+          text_align: 'left',
+          text_size: 'normal',
+          background_style: 'grey',
+          text_color: 'default',
+          bold: true,
+          lines: 1,
+        },
+        columns,
+        rows,
+      });
+    } else {
+      mdBuf.push(b.raw);
+    }
+  }
+  flushMd();
+
+  if (!elements.length) {
+    elements.push({ tag: 'markdown', content: '（无文本回复）' });
+  }
+  return elements;
+}
+
+function buildRemoteControlUrl(feishuCfg, conversationId) {
+  const inst = (feishuCfg?.remoteControlInstanceId || '').trim();
+  if (inst && conversationId) {
+    return `https://antigravity.google.com/r/${encodeURIComponent(inst)}?p=${encodeURIComponent(`c/${conversationId}`)}`;
+  }
+  if (inst) {
+    return `https://antigravity.google.com/r/${encodeURIComponent(inst)}`;
+  }
+  return 'https://antigravity.google.com';
+}
+
+function signFeishuPayload(payload, secret) {
+  if (secret && secret.trim()) {
+    const ts = String(Math.floor(Date.now() / 1000));
+    payload.timestamp = ts;
+    payload.sign = computeFeishuSign(ts, secret.trim());
+  }
+  return payload;
+}
+
+/**
+ * Build one or more Feishu Card JSON Schema 2.0 payloads for a notification.
+ */
+export function buildFeishuCardPayloads(notification, feishuCfg = {}, rules = DEFAULT_CONFIG.rules) {
   const statusMap = {
     success: { icon: '✅', template: 'green', label: '任务已完成' },
     error: { icon: '❌', template: 'red', label: '任务执行报错' },
@@ -281,78 +607,112 @@ export function buildFeishuCardPayload(notification, feishuCfg) {
     info: { icon: '🔔', template: 'blue', label: '任务进度通知' },
   };
   const st = statusMap[notification.status] || statusMap.info;
-  const headerTitle = `${st.icon} ${notification.title || `Antigravity ${st.label}`}`;
+  const baseTitle = `${st.icon} ${notification.title || `Antigravity ${st.label}`}`;
 
-  const fields = [];
-  if (notification.project) {
-    fields.push({ is_short: true, text: { tag: 'lark_md', content: `**项目**\n${notification.project}` } });
-  }
-  if (notification.durationSec !== undefined && notification.durationSec !== null) {
-    fields.push({ is_short: true, text: { tag: 'lark_md', content: `**耗时**\n${fmtDuration(notification.durationSec)}` } });
-  }
-  if (notification.model) {
-    fields.push({ is_short: true, text: { tag: 'lark_md', content: `**模型**\n${notification.model}` } });
-  }
-  if (notification.tokensText) {
-    fields.push({ is_short: true, text: { tag: 'lark_md', content: `**本轮消耗**\n${notification.tokensText}` } });
-  }
+  const autoChunk = rules?.autoChunk !== false;
+  const chunkMaxChars = Math.max(600, Math.min(6000, Number(rules?.chunkMaxChars || rules?.maxReplyChars || 2800)));
+  const maxChunks = autoChunk ? Math.max(1, Math.min(15, Number(rules?.maxChunks || 8))) : 1;
 
-  const elements = [];
-  if (fields.length) {
-    elements.push({ tag: 'div', fields });
-  }
-  if (notification.promptSnippet) {
-    elements.push({
-      tag: 'markdown',
-      content: `**指令：** ${notification.promptSnippet}`,
-    });
-  }
-  elements.push({ tag: 'hr' });
+  const chunks = splitMarkdownIntoChunks(notification.body || '（无文本回复）', chunkMaxChars, maxChunks);
+  const totalParts = chunks.length;
 
-  let bodyMd = notification.body || '（无文本回复）';
-  if (feishuCfg?.atAll) {
-    bodyMd = `<at id=all></at>\n${bodyMd}`;
-  }
-  elements.push({ tag: 'markdown', content: bodyMd });
+  const metaParts = [
+    notification.project ? `项目: ${notification.project}` : '',
+    notification.durationSec !== undefined && notification.durationSec !== null ? `耗时: ${fmtDuration(notification.durationSec)}` : '',
+    notification.model ? `模型: ${notification.model}` : '',
+    notification.tokensText || '',
+  ].filter(Boolean);
 
   const footerParts = [
-    `Antigravity Notify Bridge`,
+    'Antigravity Notify Bridge',
     notification.conversationId ? `Session ${notification.conversationId.slice(0, 8)}` : '',
-    notification.reason ? `Reason: ${notification.reason}` : '',
+    notification.reason ? `${notification.reason}` : '',
     new Date().toLocaleTimeString('zh-CN', { hour12: false }),
   ].filter(Boolean);
 
-  elements.push({
-    tag: 'note',
-    elements: [{ tag: 'plain_text', content: footerParts.join(' · ') }],
-  });
+  const showRcBtn = feishuCfg?.showRemoteControlBtn !== false;
+  const rcUrl = buildRemoteControlUrl(feishuCfg, notification.conversationId);
 
-  const payload = {
-    msg_type: 'interactive',
-    card: {
-      config: { wide_screen_mode: true },
-      header: {
-        template: st.template,
-        title: { tag: 'plain_text', content: headerTitle.slice(0, 100) },
+  return chunks.map((chunkMd, idx) => {
+    const isFirst = idx === 0;
+    const isLast = idx === totalParts - 1;
+    const partSuffix = totalParts > 1 ? ` (${idx + 1}/${totalParts})` : '';
+    const title = `${baseTitle.slice(0, 88)}${partSuffix}`;
+    const subtitle = isFirst
+      ? (metaParts.join(' · ') || 'Markdown 完整推送').slice(0, 140)
+      : `续接上文 · 第 ${idx + 1} / ${totalParts} 段${notification.project ? ` · ${notification.project}` : ''}`;
+
+    const elements = [];
+
+    if (isFirst && feishuCfg?.atAll) {
+      elements.push({ tag: 'markdown', content: '<at id=all></at>' });
+    }
+    if (isFirst && notification.promptSnippet) {
+      elements.push({
+        tag: 'markdown',
+        content: `> **指令：** ${notification.promptSnippet}`,
+      });
+      elements.push({ tag: 'hr' });
+    }
+
+    elements.push(...markdownToFeishu2Elements(chunkMd));
+
+    if (isLast && showRcBtn) {
+      elements.push({ tag: 'hr' });
+      elements.push({
+        tag: 'button',
+        type: 'primary_filled',
+        size: 'small',
+        text: {
+          tag: 'plain_text',
+          content: feishuCfg?.remoteControlInstanceId ? '📱 在手机上继续回复此会话 (Remote Control)' : '📱 打开 Antigravity Remote Control 手机续聊',
+        },
+        behaviors: [
+          {
+            type: 'open_url',
+            default_url: rcUrl,
+            pc_url: rcUrl,
+            ios_url: rcUrl,
+            android_url: rcUrl,
+          },
+        ],
+      });
+    }
+
+    elements.push({
+      tag: 'markdown',
+      content: `<font color='grey'>${footerParts.join(' · ')}${totalParts > 1 ? ` · Part ${idx + 1}/${totalParts}` : ''}</font>`,
+    });
+
+    const payload = {
+      msg_type: 'interactive',
+      card: {
+        schema: '2.0',
+        config: {
+          wide_screen_mode: true,
+          enable_forward: true,
+        },
+        header: {
+          template: st.template,
+          title: { tag: 'plain_text', content: title },
+          subtitle: { tag: 'plain_text', content: subtitle },
+        },
+        body: {
+          elements,
+        },
       },
-      elements,
-    },
-  };
+    };
 
-  if (feishuCfg?.secret && feishuCfg.secret.trim()) {
-    const ts = String(Math.floor(Date.now() / 1000));
-    payload.timestamp = ts;
-    payload.sign = computeFeishuSign(ts, feishuCfg.secret.trim());
-  }
-
-  return payload;
+    return signFeishuPayload(payload, feishuCfg?.secret);
+  });
 }
 
-async function sendFeishu(notification, feishuCfg) {
-  const url = (feishuCfg.webhookUrl || '').trim();
-  if (!url) return { channel: 'feishu', ok: false, error: 'Webhook URL 未配置' };
-  const payload = buildFeishuCardPayload(notification, feishuCfg);
+// Backward-compatible single-card helper
+export function buildFeishuCardPayload(notification, feishuCfg, rules) {
+  return buildFeishuCardPayloads(notification, feishuCfg, rules)[0];
+}
 
+async function postFeishuOnce(url, payload) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   try {
@@ -367,16 +727,57 @@ async function sendFeishu(notification, feishuCfg) {
     try { json = JSON.parse(text); } catch {}
     const ok = res.ok && (!json || (json.code === 0 || json.StatusCode === 0));
     return {
-      channel: 'feishu',
       ok,
       status: res.status,
       error: ok ? '' : json?.msg || json?.StatusMessage || text.slice(0, 180) || `HTTP ${res.status}`,
     };
   } catch (err) {
-    return { channel: 'feishu', ok: false, error: err?.message || String(err) };
+    return { ok: false, error: err?.message || String(err) };
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function sendFeishu(notification, feishuCfg, rules) {
+  const url = (feishuCfg.webhookUrl || '').trim();
+  if (!url) return { channel: 'feishu', ok: false, error: 'Webhook URL 未配置', chunksSent: 0 };
+
+  const payloads = buildFeishuCardPayloads(notification, feishuCfg, rules);
+  let sent = 0;
+  let lastStatus = 200;
+
+  for (let i = 0; i < payloads.length; i++) {
+    // Re-sign each part right before sending if secret is set
+    if (i > 0 && feishuCfg?.secret) {
+      signFeishuPayload(payloads[i], feishuCfg.secret);
+    }
+    const r = await postFeishuOnce(url, payloads[i]);
+    lastStatus = r.status || lastStatus;
+    if (!r.ok) {
+      return {
+        channel: 'feishu',
+        ok: sent > 0 && sent === payloads.length,
+        status: lastStatus,
+        chunksSent: sent,
+        totalChunks: payloads.length,
+        error: `第 ${i + 1}/${payloads.length} 张卡片发送失败: ${r.error}`,
+      };
+    }
+    sent++;
+    // Pace sequential chunks (250ms) so Feishu preserves arrival order and respects 5 req/s rate limit
+    if (i < payloads.length - 1) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+
+  return {
+    channel: 'feishu',
+    ok: true,
+    status: lastStatus,
+    chunksSent: sent,
+    totalChunks: payloads.length,
+    error: '',
+  };
 }
 
 async function sendBark(notification, barkCfg) {
@@ -440,7 +841,7 @@ export async function dispatchNotification(dataDir, notification, options = {}) 
   const tasks = [];
 
   if (cfg.channels.feishu.enabled && cfg.channels.feishu.webhookUrl) {
-    tasks.push(sendFeishu(notification, cfg.channels.feishu));
+    tasks.push(sendFeishu(notification, cfg.channels.feishu, cfg.rules));
   }
   if (cfg.channels.bark.enabled && cfg.channels.bark.endpoint) {
     tasks.push(sendBark(notification, cfg.channels.bark));
@@ -472,7 +873,13 @@ export async function dispatchNotification(dataDir, notification, options = {}) 
     status: notification.status,
     durationSec: notification.durationSec ?? null,
     conversationId: notification.conversationId || '',
-    channels: results.map((r) => ({ channel: r.channel, ok: r.ok, error: r.error })),
+    channels: results.map((r) => ({
+      channel: r.channel,
+      ok: r.ok,
+      chunksSent: r.chunksSent,
+      totalChunks: r.totalChunks,
+      error: r.error,
+    })),
   });
 
   return {

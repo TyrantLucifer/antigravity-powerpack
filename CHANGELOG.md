@@ -5,6 +5,14 @@ All notable changes to **Antigravity Powerpack** will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - 2026-11-28
+
+### Improved — Notify Bridge (`notify-bridge` v1.1.0)
+
+- **Feishu Card JSON Schema 2.0 Full Markdown + Native Tables**: Upgraded interactive cards to `schema: "2.0"` (`body.elements` + header `subtitle`), natively rendering Markdown headings, fenced code blocks, lists, blockquotes, and automatically converting GFM pipe tables into native Feishu Schema 2.0 `tag: "table"` (`data_type: "lark_md"`) components.
+- **Smart Auto-Chunking (`1/N`, `2/N`, …)**: Long Agent replies are automatically split along safe Markdown boundaries (never breaking mid-code-fence or mid-table, reopening fences and repeating table headers if needed) and delivered sequentially so mobile users receive 100% of the reply without truncation.
+- **One-Tap Mobile Reply (Remote Control Button)**: Added an optional bottom CTA button on the final card that opens Antigravity Remote Control directly on mobile (or deep-links to the exact conversation when Instance ID is configured).
+
 ## [1.3.0] - 2026-11-28
 
 ### Added — Notify Bridge (`notify-bridge`)

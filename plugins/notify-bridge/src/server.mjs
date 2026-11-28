@@ -60,7 +60,7 @@ function buildState() {
 }
 
 const server = new Server(
-  { name: 'notify-bridge', version: '1.0.0' },
+  { name: 'notify-bridge', version: '1.1.0' },
   { capabilities: { tools: {}, resources: {} } }
 );
 
@@ -199,14 +199,30 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const res = await dispatchNotification(
       dataDir,
       {
-        title: 'Antigravity 测试通知 · 连接成功',
+        title: 'Antigravity 测试通知 · Card 2.0 Markdown 就绪',
         status: 'success',
         project: 'Notify Bridge',
         model: 'test-probe',
         durationSec: 42,
         tokensText: '12.4K tok · 3 轮 / 5 工具',
-        promptSnippet: '这是一条来自 Antigravity Notify Bridge 的飞书手机端连通性测试卡片。',
-        body: '**🎉 恭喜！手机推送链路已打通。**\n\n- 长程任务跑完或报错时，将通过 `<5ms` 非阻塞 `Stop` Hook 自动推送到你手机\n- 建议在 Antigravity **Settings → App Settings** 开启 **Keep computer awake**，息屏不中断任务',
+        promptSnippet: '这是一条来自 Antigravity Notify Bridge 的飞书 Card 2.0 完整 Markdown 渲染测试卡片。',
+        body: [
+          '### 🎉 手机推送链路已打通（Feishu Card JSON 2.0）',
+          '',
+          '- **完整 Markdown 渲染**：原生支持标题、代码块、有序/无序列表、引用与原生表格',
+          '- **超长回复自动分片**：超出单卡片容量时按段落/代码块边界自动拆成 `(1/N)`、`(2/N)` 连续推送，不截断、不撕裂代码',
+          '',
+          '| 能力项 | 状态 | 说明 |',
+          '| --- | --- | --- |',
+          '| Stop Hook 非阻塞 | **已启用** | `< 10ms` 返回，绝不拖慢主对话 |',
+          '| Markdown + 表格 | **Card 2.0** | 自动将 GFM 表格转为飞书原生 Table |',
+          '| 手机续聊原会话 | **Remote Control** | 点击下方按钮直达手机 Web 端继续回复 |',
+          '',
+          '```bash',
+          '# 建议开启 Settings -> Application -> Keep computer awake + Enable Remote Control',
+          'echo "Antigravity Notify Bridge Ready!"',
+          '```',
+        ].join('\n'),
         reason: 'TEST_PING',
       },
       { source: 'test_button' }

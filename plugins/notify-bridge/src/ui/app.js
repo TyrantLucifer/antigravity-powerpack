@@ -40,6 +40,7 @@ async function fetchState() {
 
 function collectFormConfig() {
   const cur = state.data?.config || {};
+  const chunkChars = Math.max(600, Math.min(6000, Number(document.getElementById('rChunkChars')?.value ?? 2800)));
   return {
     enabled: document.getElementById('cfgEnabled')?.checked ?? cur.enabled,
     rules: {
@@ -48,7 +49,10 @@ function collectFormConfig() {
       idleThresholdSec: Math.max(10, Number(document.getElementById('rIdleSec')?.value ?? 60)),
       alwaysNotifyOnError: document.getElementById('rOnErr')?.checked ?? true,
       ignoreUserCanceled: document.getElementById('rIgnoreCancel')?.checked ?? true,
-      maxReplyChars: Math.max(300, Math.min(4000, Number(document.getElementById('rMaxChars')?.value ?? 2400))),
+      autoChunk: document.getElementById('rAutoChunk')?.checked ?? true,
+      chunkMaxChars: chunkChars,
+      maxChunks: Math.max(1, Math.min(15, Number(document.getElementById('rMaxChunks')?.value ?? 8))),
+      maxReplyChars: chunkChars,
       includeUserPrompt: document.getElementById('rIncludePrompt')?.checked ?? true,
     },
     channels: {
@@ -57,6 +61,8 @@ function collectFormConfig() {
         webhookUrl: document.getElementById('cFeishuUrl')?.value?.trim() || '',
         secret: document.getElementById('cFeishuSecret')?.value?.trim() || '',
         atAll: document.getElementById('cFeishuAtAll')?.checked ?? false,
+        showRemoteControlBtn: document.getElementById('cFeishuRcBtn')?.checked ?? true,
+        remoteControlInstanceId: document.getElementById('cFeishuRcInst')?.value?.trim() || '',
       },
       bark: {
         enabled: document.getElementById('cBarkOn')?.checked ?? (cur.channels?.bark?.enabled || false),
@@ -148,7 +154,7 @@ function render() {
 
     <div class="card feishu-accent">
       <div class="topbar">
-        <strong>🪶 飞书 / Lark 自定义机器人（推荐主力渠道）</strong>
+        <strong>🪶 飞书 / Lark 自定义机器人（Card 2.0 完整 Markdown + 表格渲染）</strong>
         <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
           <input type="checkbox" id="cFeishuOn" ${fsCfg.enabled ? 'checked' : ''} /> 启用飞书推送
         </label>
@@ -167,21 +173,47 @@ function render() {
           <input type="checkbox" id="cFeishuAtAll" ${fsCfg.atAll ? 'checked' : ''} />
         </div>
       </div>
+      <div class="grid-2">
+        <div class="switch-row">
+          <label for="cFeishuRcBtn"><strong>📱 卡片附带「手机续聊」按钮</strong><small>一键跳转 Antigravity Remote Control 继续回复原会话</small></label>
+          <input type="checkbox" id="cFeishuRcBtn" ${fsCfg.showRemoteControlBtn !== false ? 'checked' : ''} />
+        </div>
+        <div class="field">
+          <label>Remote Control Instance ID（可选，填了可直达当前会话）</label>
+          <input id="cFeishuRcInst" value="${esc(fsCfg.remoteControlInstanceId || '')}" placeholder="留空则跳转 antigravity.google.com" />
+        </div>
+      </div>
       <div class="tip-box">
         <b>30 秒接入步骤：</b>在飞书建一个仅含自己的单人群（或项目群）→ 群设置 → 群机器人 → 添加「自定义机器人」→ 复制 Webhook 粘贴到上方 → 点右上角「📲 保存并发送测试卡片」。<br/>
-        <b>息屏防断线提示：</b>建议同时在 Antigravity <b>Settings → App Settings</b> 开启 <b>Keep computer awake</b>，息屏/锁屏期间任务照常执行，跑完秒推手机！
+        <b>息屏 &amp; 手机续聊提示：</b>在 Antigravity <b>Settings → Application</b> 同时开启 <b>Keep computer awake</b> 与 <b>Enable Remote Control</b>，息屏任务照常跑，手机收到飞书卡片点底部按钮即可直接继续回复！
       </div>
     </div>
 
     <div class="card">
       <div class="topbar">
-        <strong>⚙️ 触发与防打扰规则（Stop Hook &lt; 5ms 非阻塞）</strong>
+        <strong>⚙️ 触发、分片与防打扰规则（Stop Hook &lt; 10ms 非阻塞）</strong>
         <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
           <input type="checkbox" id="cfgEnabled" ${cfg.enabled ? 'checked' : ''} /> 总开关
         </label>
       </div>
 
+      <div class="switch-row">
+        <label for="rAutoChunk">
+          <strong>📚 完整回复自动分片续发（1/N, 2/N，不截断、不拆坏代码块与表格）</strong>
+          <small>长回复按 Markdown 段落/代码块/表格边界自动拆分为多张连续卡片推送，保证手机端看全 100% 内容</small>
+        </label>
+        <input type="checkbox" id="rAutoChunk" ${r.autoChunk !== false ? 'checked' : ''} />
+      </div>
+
       <div class="grid-2">
+        <div class="field">
+          <label>单张卡片最大字数（推荐 2800，范围 600–6000）</label>
+          <input id="rChunkChars" type="number" min="600" max="6000" step="200" value="${r.chunkMaxChars || r.maxReplyChars || 2800}" />
+        </div>
+        <div class="field">
+          <label>单次回复最多连续分片张数（默认 8 张 ≈ 2.2 万字）</label>
+          <input id="rMaxChunks" type="number" min="1" max="15" step="1" value="${r.maxChunks || 8}" />
+        </div>
         <div class="field">
           <label>最小任务耗时阈值（秒，设为 0 则每轮都推）</label>
           <input id="rMinDur" type="number" min="0" step="5" value="${r.minDurationSec}" />
@@ -189,10 +221,6 @@ function render() {
         <div class="field">
           <label>判定「离开电脑」空闲时长（秒，仅息屏模式生效）</label>
           <input id="rIdleSec" type="number" min="10" step="10" value="${r.idleThresholdSec}" />
-        </div>
-        <div class="field">
-          <label>单卡片最大回复字数（防超出飞书限制）</label>
-          <input id="rMaxChars" type="number" min="300" max="4000" step="200" value="${r.maxReplyChars}" />
         </div>
       </div>
 
@@ -269,7 +297,7 @@ function render() {
         ${(d.history || []).length ? d.history.map((h) => {
           const cls = h.outcome === 'sent' ? 'pill-ok' : h.outcome === 'failed' ? 'pill-err' : 'pill-skip';
           const lbl = h.outcome === 'sent' ? '已推送' : h.outcome === 'failed' ? '失败' : '已跳过';
-          const chInfo = (h.channels || []).map((c) => `${c.channel}:${c.ok ? '✓' : c.error}`).join(' · ');
+          const chInfo = (h.channels || []).map((c) => `${c.channel}:${c.ok ? (c.totalChunks > 1 ? `✓ (${c.chunksSent}/${c.totalChunks}张)` : '✓') : c.error}`).join(' · ');
           return `
             <div class="log-item">
               <div class="log-head">

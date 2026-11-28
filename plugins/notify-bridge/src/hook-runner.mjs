@@ -101,12 +101,15 @@ async function main() {
     ? 'warning'
     : 'success';
 
-  const maxChars = Math.max(300, Math.min(4000, Number(cfg.rules.maxReplyChars || 2400)));
   let body = isError && payload.error
     ? `**错误信息：**\n\`\`\`\n${payload.error}\n\`\`\`\n\n${turn.reply || ''}`
     : turn.reply || '（任务已结束，本次无额外文本回复）';
-  if (body.length > maxChars) {
-    body = `${body.slice(0, maxChars)}\n\n…（内容较长已截断，完整回复请回到 Antigravity 查看）`;
+  // Only pre-truncate when autoChunk is explicitly disabled; otherwise notifier.mjs splits cleanly into sequential cards (1/N, 2/N...)
+  if (cfg.rules.autoChunk === false) {
+    const maxChars = Math.max(600, Math.min(6000, Number(cfg.rules.chunkMaxChars || cfg.rules.maxReplyChars || 2800)));
+    if (body.length > maxChars) {
+      body = `${body.slice(0, maxChars)}\n\n…（已关闭自动分片，完整回复请回到 Antigravity 查看）`;
+    }
   }
 
   const tokensText = `${formatTokensHelper(turn.turnTotalTokens)} tok · ${turn.turnModelSteps} 轮 / ${turn.turnToolCalls} 工具`;
