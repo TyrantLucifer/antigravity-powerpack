@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Notify Bridge</title>
+<style>
+  :root {
+    --bg: var(--color-background-primary, #0b1120);
+    --surface: var(--color-background-secondary, #131c31);
+    --surface-2: var(--color-background-tertiary, #1e293b);
+    --text: var(--color-text-primary, #f1f5f9);
+    --muted: var(--color-text-secondary, #94a3b8);
+    --dim: var(--color-text-tertiary, #64748b);
+    --border: var(--color-border-primary, rgba(148, 163, 184, 0.2));
+    --border-soft: var(--color-border-secondary, rgba(148, 163, 184, 0.11));
+    --accent: #14b8a6;
+    --font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 13px; line-height: 1.45; }
+  .wrap { padding: 12px 14px 24px; max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 11px; }
+
+  .topbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+  .card.feishu-accent { border-color: rgba(20, 184, 166, 0.4); }
+
+  .btn {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 11px; font-size: 12px; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px; transition: border-color .14s;
+  }
+  .btn:hover { border-color: var(--accent); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn-sm { padding: 3px 8px; font-size: 11px; border-radius: 6px; }
+  .btn-primary { background: linear-gradient(135deg, #14b8a6, #0ea5e9); color: #041d1c; border: none; font-weight: 700; }
+  .btn-test { background: rgba(245, 158, 11, 0.18); color: #fbbf24; border-color: rgba(245, 158, 11, 0.45); }
+
+  .pill { font-family: var(--mono); font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+  .pill-ok { background: rgba(16, 185, 129, 0.18); color: #34d399; }
+  .pill-off { background: var(--surface-2); color: var(--muted); }
+  .pill-err { background: rgba(244, 63, 94, 0.18); color: #fb7185; }
+  .pill-skip { background: rgba(245, 158, 11, 0.16); color: #fbbf24; }
+
+  .toast { padding: 8px 12px; border-radius: 8px; font-size: 12px; border: 1px solid rgba(20, 184, 166, 0.45); background: rgba(20, 184, 166, 0.14); color: #2dd4bf; }
+  .toast.err { border-color: rgba(244, 63, 94, 0.45); background: rgba(244, 63, 94, 0.14); color: #fda4af; }
+
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 11px; font-weight: 600; color: var(--muted); }
+  .field input, .field select {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 6px 9px; font-size: 12px; font-family: var(--mono); outline: none;
+  }
+  .field input:focus, .field select:focus { border-color: var(--accent); }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 9px; }
+
+  .switch-row {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 7px 9px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border-soft);
+  }
+  .switch-row label { display: flex; flex-direction: column; cursor: pointer; }
+  .switch-row small { font-size: 11px; color: var(--muted); }
+  .switch-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: #14b8a6; cursor: pointer; flex-shrink: 0; }
+
+  .tip-box {
+    background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.25);
+    border-radius: 9px; padding: 9px 11px; font-size: 11.5px; color: var(--muted); line-height: 1.55;
+  }
+  .tip-box b { color: var(--text); }
+
+  .log-list { display: flex; flex-direction: column; gap: 6px; }
+  .log-item {
+    background: var(--bg); border: 1px solid var(--border-soft); border-radius: 8px;
+    padding: 7px 10px; display: flex; flex-direction: column; gap: 3px;
+  }
+  .log-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .log-meta { font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+  .empty { text-align: center; padding: 18px 10px; color: var(--muted); }
+</style>
+</head>
+<body>
+  <div class="wrap" id="root"><div class="empty">正在加载 Notify Bridge…</div></div>
+  <script>/*__APP_BUNDLE__*/</script>
+</body>
+</html>

@@ -16,6 +16,7 @@ ALL_PLUGINS=(
   "model-arena"
   "prompt-deck"
   "agent-pet"
+  "notify-bridge"
 )
 
 SELECTED=()

@@ -21,6 +21,7 @@ ALL_PLUGINS=(
   "model-arena"
   "prompt-deck"
   "agent-pet"
+  "notify-bridge"
 )
 
 usage() {
@@ -31,7 +32,7 @@ Usage:
   ./install.sh [options] [plugin ...]
 
 Options:
-  --all              Install/update all 10 plugins (default when no plugin names given)
+  --all              Install/update all 11 plugins (default when no plugin names given)
   --list             List available plugins
   --dir <path>       Target plugins directory (default: ~/.gemini/config/plugins)
   --ref <branch|tag> Git branch or tag when installing remotely (default: main)
@@ -48,6 +49,7 @@ Available plugins:
   model-arena           Concurrent multi-model PK arena with blind voting
   prompt-deck           Stream-Deck parameterized prompt launcher & miner
   agent-pet             Pixel-art cyber coding companion & Pomodoro timer
+  notify-bridge         Feishu/Lark Bot, Bark & Webhook mobile push on task completion
 
 Examples:
   ./install.sh

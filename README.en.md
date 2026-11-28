@@ -2,9 +2,9 @@
 
 # ⚡ Antigravity Powerpack
 
-**A curated 10-in-1 productivity plugin suite for Google Antigravity.**
+**A curated 11-in-1 productivity plugin suite for Google Antigravity.**
 
-Real-time context window visibility, multi-granularity token & cost analytics, cross-session memory search, an AI Agent Kanban board, a Git Change Radar, an HTTP/CLI Lab, a Multi-Model PK Arena, a Stream-Deck Prompt Launcher, a Skills/MCP manager, and a pixel-art cyber pet companion — all running 100% locally.
+Real-time context window visibility, multi-granularity token & cost analytics, cross-session memory search, an AI Agent Kanban board, a Git Change Radar, an HTTP/CLI Lab, a Multi-Model PK Arena, a Stream-Deck Prompt Launcher, a Skills/MCP manager, a pixel-art cyber pet companion, and mobile push notifications via Feishu/Lark Bot — all running 100% locally.
 
 [中文文档](./README.md) · [Changelog](./CHANGELOG.md) · [MIT License](./LICENSE)
 
@@ -31,6 +31,7 @@ All plugins are built natively on **Antigravity Plugins + MCP Apps (`SEP-1865`) 
 | **[Model Arena](./plugins/model-arena)** | Concurrent multi-model PK | Dispatch one prompt concurrently across 2–4 models, compare quality/latency/tok/s/cost side by side, vote in blind mode, track win rates, and adopt the winner |
 | **[Prompt Deck](./plugins/prompt-deck)** | Stream-Deck prompt launcher | Tactile parameterized prompt tiles with `{{var:default}}` & `{{var\|optA\|optB}}` forms, live preview, history prompt mining, and 1-click send / attach / background dispatch |
 | **[Agent Pet](./plugins/agent-pet)** | Pixel-art coding companion | Zero-hook HTML5 Canvas pixel pet (3 species × 4 evolution stages) powered by real tokens, streak & cache-hit buffs, live typing animation, achievements, and Pomodoro timer |
+| **[Notify Bridge](./plugins/notify-bridge)** | Mobile push on task completion | Non-blocking `<5ms` `Stop` hook pushes long-running Agent replies, duration & token stats to your phone via Feishu/Lark Bot interactive cards (HMAC-SHA256 supported), Bark, or custom webhooks, with macOS screen-off/idle awareness |
 
 ---
 

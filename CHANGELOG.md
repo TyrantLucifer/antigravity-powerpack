@@ -5,6 +5,17 @@ All notable changes to **Antigravity Powerpack** will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-11-28
+
+### Added — Notify Bridge (`notify-bridge`)
+
+Expanded **Antigravity Powerpack** to **11 plugins** with mobile push notifications for long-running tasks:
+
+- **Feishu / Lark Custom Bot v2 Interactive Cards**: Sends color-coded cards (green completed / red error / orange limit / blue progress) containing project name, duration, model, token usage, original prompt snippet, and Markdown reply summary, with optional HMAC-SHA256 signature verification and `@all` support.
+- **Zero-Lag Non-Blocking `Stop` Hook**: `bin/on_stop.sh` forks a detached Node sender and returns `{"decision":"allow"}` immediately (`< 10ms`) so slow networks never stall Antigravity.
+- **Smart Anti-Disturb Rules**: Configurable minimum task duration threshold, macOS screen-off / `HIDIdleTime` away detection (only buzz your phone when you step away or lock your screen), error bypass, and cancel filtering.
+- **Multi-Channel & Agent Tool**: Built-in support for Bark (iOS) and Slack/DingTalk/JSON webhooks, plus `send_mobile_notification` MCP tool so Agents can push mid-task milestone cards on demand.
+
 ## [1.2.0] - 2026-11-28
 
 ### Improved — Context Monitor (`context-monitor`)

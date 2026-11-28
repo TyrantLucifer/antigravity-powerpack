@@ -1,0 +1,11 @@
+{
+  "notify-bridge-on-stop": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "./bin/on_stop.sh",
+        "timeout": 5
+      }
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "notify-bridge",
+  "displayName": "Notify Bridge",
+  "version": "1.0.0",
+  "description": "Push long-running Antigravity task replies and alerts directly to your phone via Feishu/Lark Bot interactive cards (plus Bark & custom webhooks), with non-blocking <5ms Stop hook and macOS screen-lock/idle awareness.",
+  "logo": "assets/logo.svg",
+  "author": { "name": "TyrantLucifer", "url": "https://github.com/TyrantLucifer" },
+  "homepage": "https://github.com/TyrantLucifer/antigravity-powerpack#readme",
+  "repository": { "type": "git", "url": "https://github.com/TyrantLucifer/antigravity-powerpack.git" },
+  "suggestedPrompts": [
+    "打开 Notify Bridge 配置我的飞书机器人 Webhook 通知",
+    "用 Notify Bridge 发送一条测试卡片到我的飞书手机端",
+    "在当前长程任务每个阶段完成后调用 Notify Bridge 推送进度到我手机"
+  ]
+}
