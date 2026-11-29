@@ -5,6 +5,13 @@ All notable changes to **Antigravity Powerpack** will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.2] - 2026-11-29
+
+### Fixed — Notify Bridge (`notify-bridge` v1.1.1)
+
+- **Fixed Save Config Reverting Form Edits**: Fixed a critical UI bug where clicking **Save Config** re-rendered the DOM before reading form inputs, reverting checkbox and input changes (making it impossible to toggle off the master switch or channel switches).
+- **One-Click Pause / Resume & Instant Switch Persistence**: Added a dedicated top-bar **Pause / Resume** button, made toggling the master switch or channel enable switches persist immediately on change, isolated toast notifications into `#toastSlot` so auto-dismiss never clobbers unsaved form edits, and ensured `dispatchNotification` respects `enabled: false` across all non-test sources.
+
 ## [1.3.1] - 2026-11-28
 
 ### Improved — Notify Bridge (`notify-bridge` v1.1.0)

@@ -60,7 +60,7 @@ function buildState() {
 }
 
 const server = new Server(
-  { name: 'notify-bridge', version: '1.1.0' },
+  { name: 'notify-bridge', version: '1.1.1' },
   { capabilities: { tools: {}, resources: {} } }
 );
 

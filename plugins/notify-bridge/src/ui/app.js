@@ -15,11 +15,19 @@ function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+function renderToastOnly() {
+  const slot = document.getElementById('toastSlot');
+  if (!slot) return;
+  slot.innerHTML = state.toast
+    ? `<div class="toast ${state.toast.isErr ? 'err' : ''}">${esc(state.toast.text)}</div>`
+    : '';
+}
+
 function showToast(text, isErr = false) {
   state.toast = { text, isErr };
   clearTimeout(state.toastTimer);
-  state.toastTimer = setTimeout(() => { state.toast = null; render(); }, 4500);
-  render();
+  state.toastTimer = setTimeout(() => { state.toast = null; renderToastOnly(); }, 4500);
+  renderToastOnly();
 }
 
 function fmtTime(iso) {
@@ -78,16 +86,18 @@ function collectFormConfig() {
   };
 }
 
-async function saveConfig() {
+async function saveConfig(overrideConfig = null, customToast = '') {
   if (state.saving) return;
+  // IMPORTANT: collect current DOM values BEFORE render() replaces root.innerHTML!
+  const config = overrideConfig || collectFormConfig();
+  if (state.data) state.data = { ...state.data, config };
   state.saving = true;
   render();
   try {
-    const config = collectFormConfig();
     const res = await app.callServerTool({ name: 'app_save_config', arguments: { config } });
     if (res?.structuredContent?.ok) {
       state.data = res.structuredContent;
-      showToast('配置已保存到本地（0600 私有权限），下次任务结束即自动生效！');
+      showToast(customToast || (config.enabled ? '配置已保存到本地（0600 私有权限），立即生效！' : '⏸️ Notify Bridge 已暂停推送（配置已保存）。'));
     }
   } catch (err) {
     showToast(`保存失败: ${err?.message || err}`, true);
@@ -97,10 +107,16 @@ async function saveConfig() {
   }
 }
 
+async function toggleEnabledNow() {
+  const config = collectFormConfig();
+  config.enabled = !config.enabled;
+  await saveConfig(config, config.enabled ? '▶️ Notify Bridge 已恢复推送！' : '⏸️ Notify Bridge 已暂停推送，任务结束将不再发通知。');
+}
+
 async function sendTest() {
   if (state.testing) return;
-  // Save current form first so user doesn't have to click Save + Test separately
   const config = collectFormConfig();
+  if (state.data) state.data = { ...state.data, config };
   state.testing = true;
   render();
   try {
@@ -144,13 +160,16 @@ function render() {
           ${cfg.enabled && hasChannel ? `● 运行中 (${d.configuredChannels.join(', ')})` : cfg.enabled ? '未配置渠道' : '已暂停'}
         </span>
       </div>
-      <div style="display:flex;gap:6px">
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn ${cfg.enabled ? 'btn-pause' : 'btn-resume'}" data-act="toggle-enabled" ${state.saving ? 'disabled' : ''}>
+          ${cfg.enabled ? '⏸️ 暂停推送' : '▶️ 恢复推送'}
+        </button>
         <button class="btn btn-test" data-act="test" ${state.testing ? 'disabled' : ''}>${state.testing ? '发送中…' : '📲 保存并发送测试卡片'}</button>
         <button class="btn btn-primary" data-act="save" ${state.saving ? 'disabled' : ''}>${state.saving ? '保存中…' : '💾 保存配置'}</button>
       </div>
     </div>
 
-    ${state.toast ? `<div class="toast ${state.toast.isErr ? 'err' : ''}">${esc(state.toast.text)}</div>` : ''}
+    <div id="toastSlot">${state.toast ? `<div class="toast ${state.toast.isErr ? 'err' : ''}">${esc(state.toast.text)}</div>` : ''}</div>
 
     <div class="card feishu-accent">
       <div class="topbar">
@@ -321,12 +340,30 @@ document.getElementById('root').addEventListener('click', async (e) => {
   if (!el) return;
   const act = el.getAttribute('data-act');
   if (act === 'save') await saveConfig();
+  else if (act === 'toggle-enabled') await toggleEnabledNow();
   else if (act === 'test') await sendTest();
   else if (act === 'refresh') await fetchState();
-  else if (act === 'toggle-extra') { state.showExtraChannels = !state.showExtraChannels; render(); }
+  else if (act === 'toggle-extra') {
+    if (state.data) state.data = { ...state.data, config: collectFormConfig() };
+    state.showExtraChannels = !state.showExtraChannels;
+    render();
+  }
   else if (act === 'clear-log') {
     const res = await app.callServerTool({ name: 'app_clear_history', arguments: {} });
     if (res?.structuredContent?.ok) { state.data = res.structuredContent; render(); }
+  }
+});
+
+// Auto-save immediately when toggling master switch or channel enable checkboxes
+document.getElementById('root').addEventListener('change', async (e) => {
+  const id = e.target?.id;
+  if (id === 'cfgEnabled' || id === 'cFeishuOn' || id === 'cBarkOn' || id === 'cWhOn') {
+    const cfg = collectFormConfig();
+    const msg =
+      id === 'cfgEnabled'
+        ? cfg.enabled ? '▶️ 已开启总开关，恢复推送！' : '⏸️ 已关闭总开关，任务结束将不再推送。'
+        : '✅ 渠道开关已立即保存生效！';
+    await saveConfig(cfg, msg);
   }
 });
 

@@ -1,7 +1,7 @@
 {
   "name": "notify-bridge",
   "displayName": "Notify Bridge",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Push long-running Antigravity task replies and alerts directly to your phone via Feishu/Lark Bot interactive cards (plus Bark & custom webhooks), with non-blocking <5ms Stop hook and macOS screen-lock/idle awareness.",
   "logo": "assets/logo.svg",
   "author": { "name": "TyrantLucifer", "url": "https://github.com/TyrantLucifer" },

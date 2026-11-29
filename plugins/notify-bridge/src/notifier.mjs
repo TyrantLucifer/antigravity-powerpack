@@ -837,6 +837,17 @@ async function sendGenericWebhook(notification, whCfg) {
 
 export async function dispatchNotification(dataDir, notification, options = {}) {
   const cfg = loadConfig(dataDir);
+  if (!cfg.enabled && options.source !== 'test_button') {
+    const err = 'Notify Bridge 总开关已暂停，跳过推送。';
+    appendHistory(dataDir, {
+      outcome: 'skipped',
+      reason: err,
+      source: options.source || 'manual',
+      title: notification.title,
+      conversationId: notification.conversationId || '',
+    });
+    return { ok: false, error: err, results: [] };
+  }
   const results = [];
   const tasks = [];
 
